@@ -16,18 +16,17 @@ const Message = require("./models/Message");
 const app = express();
 const server = http.createServer(app);
 
-// ✅ 1. Ek safe array banao saare allowed domains ka
+// 🟢 1. Saare allowed domains ki list
 const allowedOrigins = [
   "https://bakbakchat.vercel.app",
   "https://bakbak-chat-app.vercel.app",
-  "http://localhost:5173", // Local testing ke liye safe side
-  "http://localhost:3000"
+  "http://localhost:5173"
 ];
 
-// ✅ 2. Crash-proof CORS Middleware (Purana manual header wala poora hata diya)
+// 🟢 2. Sabse solid aur crash-proof CORS setup
 app.use(cors({
   origin: function (origin, callback) {
-    // Agar bina origin ki request ho (like direct link/Postman) ya allowed list me ho
+    // Agar direct link/Render check ho (!origin) ya allowed domains ho
     if (!origin || allowedOrigins.indexOf(origin) !== -1) {
       callback(null, true);
     } else {
@@ -39,9 +38,12 @@ app.use(cors({
   allowedHeaders: ["Content-Type", "Authorization"]
 }));
 
+// 🟢 3. Preflight (OPTIONS) requests ko har route ke liye globally handle karo (Sabse zaroori line)
+app.options("*", cors());
+
 app.use(express.json());
 
-// ✅ 3. Socket.io Config me bhi wahi dynamic origins pass karo
+// Socket.io config
 const io = new Server(server, {
   cors: {
     origin: allowedOrigins,
@@ -52,7 +54,7 @@ const io = new Server(server, {
 
 connectDB();
 
-// Routes
+// Routes (Humesha CORS ke neeche hone chahiye)
 app.use("/api/auth", authRoutes);
 app.use("/api/rooms", roomRoutes);
 app.use("/api/messages", messageRoutes);
