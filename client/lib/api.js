@@ -1,7 +1,7 @@
 import axios from "axios";
 
 const api = axios.create({
-  baseURL: "https://bakbak-backend-j1o6.onrender.com/api"
+  baseURL: "/api"
 });
 
 api.interceptors.request.use((config) => {
