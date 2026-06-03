@@ -16,34 +16,37 @@ const Message = require("./models/Message");
 const app = express();
 const server = http.createServer(app);
 
-// 🟢 1. Saare allowed domains ki list
+// 🟢 1. Saare Allowed Domains ki Clean List
 const allowedOrigins = [
   "https://bakbakchat.vercel.app",
   "https://bakbak-chat-app.vercel.app",
   "http://localhost:5173"
 ];
 
-// 🟢 2. Sabse solid aur crash-proof CORS setup
+// 🟢 2. Production CORS Setup (No functions, completely crash-proof)
 app.use(cors({
-  origin: function (origin, callback) {
-    // Agar direct link/Render check ho (!origin) ya allowed domains ho
-    if (!origin || allowedOrigins.indexOf(origin) !== -1) {
-      callback(null, true);
-    } else {
-      callback(new Error('Not allowed by CORS'));
-    }
-  },
+  origin: allowedOrigins,
   credentials: true,
   methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization"]
 }));
 
-// 🟢 3. Preflight (OPTIONS) requests ko har route ke liye globally handle karo (Sabse zaroori line)
-app.options("*", cors());
+// 🟢 3. Automatic Preflight (OPTIONS) Handling
+// Yeh browser ki OPTIONS request ko 204 response dekar turant clear karega
+app.options("*", (req, res) => {
+  const origin = req.headers.origin;
+  if (allowedOrigins.includes(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+  }
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  res.setHeader("Access-Control-Allow-Credentials", "true");
+  return res.sendStatus(204); // No Content success status
+});
 
 app.use(express.json());
 
-// Socket.io config
+// 🟢 4. Socket.io Configuration
 const io = new Server(server, {
   cors: {
     origin: allowedOrigins,
@@ -52,9 +55,10 @@ const io = new Server(server, {
   }
 });
 
+// Database Connection
 connectDB();
 
-// Routes (Humesha CORS ke neeche hone chahiye)
+// 🟢 5. App Routes (Humesha CORS middleware ke neeche hone chahiye)
 app.use("/api/auth", authRoutes);
 app.use("/api/rooms", roomRoutes);
 app.use("/api/messages", messageRoutes);
@@ -111,6 +115,7 @@ app.get("/", (req, res) => {
   res.json({ app: "BakBak API", status: "Running" });
 });
 
+// 🟢 6. Dynamic Production Port Config
 server.listen(process.env.PORT || 5000, () => {
   console.log(`🚀 Server Running On Port ${process.env.PORT || 5000}`);
 });
