@@ -16,13 +16,41 @@ const Message = require("./models/Message");
 const app = express();
 const server = http.createServer(app);
 
-// 🛠️ 1. Socket.io ka CORS Fix (Exact domains allow kiye hain)
+// 🛠️ 1. Express me manual headers lagao (CORS Middleware se pehle)
+app.use((req, res, next) => {
+  const allowedOrigins = [
+    "https://bakbakchat.vercel.app",
+    "https://bakbak-chat-app.vercel.app"
+  ];
+  const origin = req.headers.origin;
+  
+  if (allowedOrigins.includes(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+  }
+  
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  res.setHeader("Access-Control-Allow-Credentials", "true");
+
+  // Agar Preflight (OPTIONS) request hai, toh yahi se 200 OK karke khatam karo
+  if (req.method === "OPTIONS") {
+    return res.sendStatus(200);
+  }
+  next();
+});
+
+// 🛠️ 2. Safe side ke liye normal cors package bhi enable rakho
+app.use(cors({
+  origin: ["https://bakbakchat.vercel.app", "https://bakbak-chat-app.vercel.app"],
+  credentials: true
+}));
+
+app.use(express.json());
+
+// Socket.io config
 const io = new Server(server, {
   cors: {
-    origin: [
-      "https://bakbakchat.vercel.app",
-      "https://bakbak-chat-app.vercel.app"
-    ],
+    origin: ["https://bakbakchat.vercel.app", "https://bakbak-chat-app.vercel.app"],
     methods: ["GET", "POST"],
     credentials: true
   }
@@ -30,18 +58,7 @@ const io = new Server(server, {
 
 connectDB();
 
-// 🛠️ 2. Express App ka CORS Fix (Yahan bhi exact domains handle kiye hain)
-app.use(cors({
-  origin: [
-    "https://bakbakchat.vercel.app",
-    "https://bakbak-chat-app.vercel.app"
-  ],
-  methods: ["GET", "POST", "PUT", "DELETE"],
-  credentials: true
-}));
-
-app.use(express.json());
-
+// Routes (Humesha CORS middleware ke NICHE hone chahiye)
 app.use("/api/auth", authRoutes);
 app.use("/api/rooms", roomRoutes);
 app.use("/api/messages", messageRoutes);
@@ -51,24 +68,20 @@ const onlineUsers = new Map();
 io.on("connection", (socket) => {
   console.log("🟢 User Connected:", socket.id);
 
-  // User online
   socket.on("user_online", (userId) => {
     onlineUsers.set(userId, socket.id);
     io.emit("online_users", Array.from(onlineUsers.keys()));
   });
 
-  // Join Room
   socket.on("join_room", (roomId) => {
     socket.join(roomId);
     console.log(`User joined room ${roomId}`);
   });
 
-  // Leave Room
   socket.on("leave_room", (roomId) => {
     socket.leave(roomId);
   });
 
-  // Send Message
   socket.on("send_message", async (data) => {
     try {
       const savedMessage = await Message.create({
@@ -76,14 +89,12 @@ io.on("connection", (socket) => {
         room: data.room,
         text: data.text
       });
-
       io.to(data.room).emit("receive_message", savedMessage);
     } catch (err) {
       console.log(err);
     }
   });
 
-  // Typing Indicator
   socket.on("typing", ({ roomId, username }) => {
     socket.to(roomId).emit("user_typing", username);
   });
@@ -101,10 +112,7 @@ io.on("connection", (socket) => {
 });
 
 app.get("/", (req, res) => {
-  res.json({
-    app: "BakBak API",
-    status: "Running"
-  });
+  res.json({ app: "BakBak API", status: "Running" });
 });
 
 server.listen(process.env.PORT || 5000, () => {
