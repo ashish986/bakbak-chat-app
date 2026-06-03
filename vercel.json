@@ -4,5 +4,6 @@
       "source": "/api/:path*",
       "destination": "https://bakbak-backend-j1o6.onrender.com/:path*"
     }
+	
   ]
 }
