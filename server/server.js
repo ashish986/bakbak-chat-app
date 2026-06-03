@@ -16,41 +16,35 @@ const Message = require("./models/Message");
 const app = express();
 const server = http.createServer(app);
 
-// 🛠️ 1. Express me manual headers lagao (CORS Middleware se pehle)
-app.use((req, res, next) => {
-  const allowedOrigins = [
-    "https://bakbakchat.vercel.app",
-    "https://bakbak-chat-app.vercel.app"
-  ];
-  const origin = req.headers.origin;
-  
-  if (allowedOrigins.includes(origin)) {
-    res.setHeader("Access-Control-Allow-Origin", origin);
-  }
-  
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
-  res.setHeader("Access-Control-Allow-Credentials", "true");
+// ✅ 1. Ek safe array banao saare allowed domains ka
+const allowedOrigins = [
+  "https://bakbakchat.vercel.app",
+  "https://bakbak-chat-app.vercel.app",
+  "http://localhost:5173", // Local testing ke liye safe side
+  "http://localhost:3000"
+];
 
-  // Agar Preflight (OPTIONS) request hai, toh yahi se 200 OK karke khatam karo
-  if (req.method === "OPTIONS") {
-    return res.sendStatus(200);
-  }
-  next();
-});
-
-// 🛠️ 2. Safe side ke liye normal cors package bhi enable rakho
+// ✅ 2. Crash-proof CORS Middleware (Purana manual header wala poora hata diya)
 app.use(cors({
-  origin: ["https://bakbakchat.vercel.app", "https://bakbak-chat-app.vercel.app"],
-  credentials: true
+  origin: function (origin, callback) {
+    // Agar bina origin ki request ho (like direct link/Postman) ya allowed list me ho
+    if (!origin || allowedOrigins.indexOf(origin) !== -1) {
+      callback(null, true);
+    } else {
+      callback(new Error('Not allowed by CORS'));
+    }
+  },
+  credentials: true,
+  methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"]
 }));
 
 app.use(express.json());
 
-// Socket.io config
+// ✅ 3. Socket.io Config me bhi wahi dynamic origins pass karo
 const io = new Server(server, {
   cors: {
-    origin: ["https://bakbakchat.vercel.app", "https://bakbak-chat-app.vercel.app"],
+    origin: allowedOrigins,
     methods: ["GET", "POST"],
     credentials: true
   }
@@ -58,7 +52,7 @@ const io = new Server(server, {
 
 connectDB();
 
-// Routes (Humesha CORS middleware ke NICHE hone chahiye)
+// Routes
 app.use("/api/auth", authRoutes);
 app.use("/api/rooms", roomRoutes);
 app.use("/api/messages", messageRoutes);
