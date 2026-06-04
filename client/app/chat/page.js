@@ -32,12 +32,15 @@ export default function Chat() {
 
     socket.emit("join_room", roomId);
 
+    // 🔥 PREVENT DOUBLE LISTENERS: Pehle se chal rahe listeners ko mitao
+    socket.off("receive_message");
+
     // 📩 Message Receive hona (Filtered Text will arrive here directly from server)
     socket.on("receive_message", (data) => {
-      // 🌟 DUPLICATION PROTECTION: Check if message with same unique ID already exists
+      // 🌟 DUPLICATION PROTECTION: ID filtering matching mechanism
       setMessages((prev) => {
         const exists = prev.some((msg) => msg.id === data.id);
-        if (exists) return prev; // Agar ID match ho gayi toh duplicate block kar do
+        if (exists) return prev; // Do not add if already exists
         return [...prev, data];
       });
 
@@ -57,6 +60,7 @@ export default function Chat() {
     });
 
     // ✔️✔️ Samne wale ne message read kar liya event listen karo
+    socket.off("messages_read");
     socket.on("messages_read", () => {
       setMessages((prev) =>
         prev.map((msg) => ({ ...msg, status: "read" }))
@@ -64,6 +68,7 @@ export default function Chat() {
     });
 
     // ⌨️ Typing Indicators Listeners
+    socket.off("user_typing");
     socket.on("user_typing", (data) => {
       const myId = userObj?._id || userObj?.id;
       if (String(data.senderId) !== String(myId)) {
@@ -72,6 +77,7 @@ export default function Chat() {
       }
     });
 
+    socket.off("user_stop_typing");
     socket.on("user_stop_typing", () => {
       setIsTyping(false);
     });
@@ -151,7 +157,6 @@ export default function Chat() {
               }
             }
 
-            // 🌟 Using custom unique generated string ID instead of unstable index key array rendering
             return (
               <div 
                 key={msg.id || msg.createdAt} 
