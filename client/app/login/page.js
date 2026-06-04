@@ -7,7 +7,6 @@ import api from "../../lib/api";
 export default function Login() {
   const router = useRouter();
 
-  // 💡 CHANGER: 'email' state ka naam badal kar 'identifier' kiya taaki Username aur Email dono chal sake
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -26,8 +25,6 @@ export default function Login() {
 
     try {
       setLoading(true);
-      
-      // ✅ FIXED: Backend ab 'email' nahi, 'identifier' maang raha hai (Email or Username dono ke liye)
       const res = await api.post("/auth/login", { identifier, password });
 
       localStorage.setItem("token", res.data.token);
@@ -36,7 +33,6 @@ export default function Login() {
         localStorage.setItem("user", JSON.stringify(res.data.user));
       }
 
-      // Direct entry to chat room / dashboard
       router.push("/room"); 
     } catch (err) {
       alert(err?.response?.data?.message || "Login Failed");
@@ -76,7 +72,7 @@ export default function Login() {
         <h1 className="text-4xl font-black text-center mb-2 text-white">Welcome Back 👋</h1>
         <p className="text-gray-400 text-center mb-8 text-sm">Login to continue your BakBak journey</p>
 
-        {/* 🔄 CHANGED: Type text kiya hai aur placeholder "Email or Username" */}
+        {/* Input: Email or Username */}
         <input
           type="text"
           placeholder="Email or Username"
@@ -85,15 +81,26 @@ export default function Login() {
           className="w-full p-4 rounded-xl bg-black/40 border border-white/10 outline-none mb-4 text-white font-semibold text-sm focus:border-purple-500 transition"
         />
 
+        {/* Input: Password */}
         <input
           type="password"
           placeholder="Password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          className="w-full p-4 rounded-xl bg-black/40 border border-white/10 outline-none mb-6 text-white font-semibold text-sm focus:border-purple-500 transition"
+          className="w-full p-4 rounded-xl bg-black/40 border border-white/10 outline-none mb-2 text-white font-semibold text-sm focus:border-purple-500 transition"
         />
 
-        {/* 👑 ADMIN / REGULAR USER BUTTON */}
+        {/* 🛠️ ADDED: CLICKABLE FORGOT PASSWORD BUTTON LINK */}
+        <div className="w-full flex justify-end mb-6 px-1">
+          <span 
+            onClick={() => router.push("/forgot-password")} 
+            className="text-xs text-orange-400 hover:text-orange-300 font-bold cursor-pointer transition hover:underline"
+          >
+            Forgot Password? 🔑
+          </span>
+        </div>
+
+        {/* Login Button */}
         <button
           onClick={login}
           disabled={loading}
@@ -102,7 +109,7 @@ export default function Login() {
           {loading ? "Please wait..." : "Login"}
         </button>
 
-        {/* 🎭 GUEST BUTTON (Ispe click karne par hi age/gender poochega) */}
+        {/* Guest Button */}
         <button
           type="button"
           onClick={() => setShowGuestModal(true)}
@@ -128,7 +135,6 @@ export default function Login() {
             </h2>
             <p className="text-zinc-400 text-xs font-medium mb-6">BakBak me ghusne se pehle apni info set karo:</p>
 
-            {/* Age Dropdown Layer */}
             <label className="text-xs font-bold text-zinc-400 block mb-1.5">Select Age</label>
             <select
               value={guestAge}
@@ -145,7 +151,6 @@ export default function Login() {
               ))}
             </select>
 
-            {/* Gender Selection */}
             <label className="text-xs font-bold text-zinc-400 block mb-1.5">Select Gender</label>
             <select
               value={guestGender}
@@ -158,7 +163,6 @@ export default function Login() {
               <option value="Other" className="bg-[#121217]">✨ Other</option>
             </select>
 
-            {/* Action Buttons */}
             <div className="flex gap-2">
               <button
                 type="button"

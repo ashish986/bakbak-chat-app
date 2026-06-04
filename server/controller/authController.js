@@ -136,3 +136,50 @@ exports.login = async (req, res) => {
     res.status(500).json({ message: err.message });
   }
 };
+
+// ==========================================
+// 🔑 3. FORGOT / RESET PASSWORD CONTROLLER
+// ==========================================
+exports.forgotPassword = async (req, res) => {
+  try {
+    const { email, newPassword, adminResetToken } = req.body;
+
+    if (!email || !newPassword) {
+      return res.status(400).json({
+        message: "Bhai, Email aur Naya Password dono daalo! 🧐"
+      });
+    }
+
+    // 🔍 User ko dhoondo database me
+    const user = await User.findOne({ email: email.toLowerCase() });
+    if (!user) {
+      return res.status(404).json({
+        message: "Bhai, is email se koi account nahi mila! 😲"
+      });
+    }
+
+    // 🛑 STRICTOR ADMIN SECURITY LOCK:
+    // Agar koi bahar ka banda 'admin_boss86' ka password reset maarne ki soche
+    if (user.username === "admin_boss86") {
+      if (adminResetToken !== "BOSS_RESET_99") {
+        return res.status(403).json({
+          message: "Arey shane! Admin ka password badalna bacchon ka khel nahi hai! 🚫❌"
+        });
+      }
+    }
+
+    // Naye password ko hash karo
+    const hash = await bcrypt.hash(newPassword, 10);
+
+    // Database me password badal do
+    user.password = hash;
+    await user.save();
+
+    res.json({
+      message: "Mubarak ho bhai! Password successfully badal gaya hai. 🎉"
+    });
+
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+};
