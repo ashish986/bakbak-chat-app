@@ -4,13 +4,19 @@ import { useEffect, useRef, useState } from "react";
 import { io } from "socket.io-client";
 import Navbar from "../../../components/Navbar";
 
-const socket = io(process.env.NEXT_PUBLIC_SOCKET_URL || "http://localhost:5000");
+// 🔌 Render Backend URL Set Kar Diya Hai Taaki Localhost Ka Kissa Khatam Ho Jaye
+const BACKEND_URL = "https://bakbak-backend-j1o6.onrender.com";
+
+const socket = io(BACKEND_URL, {
+  withCredentials: true,
+  transports: ["websocket", "polling"]
+});
 
 export default function RoomPage({ params }) {
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState([]);
   const [typingUser, setTypingUser] = useState("");
-  const [onlineUsers, setOnlineUsers] = useState([]);
+  const [onlineCount, setOnlineCount] = useState(0); // 🟢 Simple Online Count State
   const [currentUser, setCurrentUser] = useState(null);
   
   // Voice Recording States
@@ -25,15 +31,16 @@ export default function RoomPage({ params }) {
     const user = JSON.parse(localStorage.getItem("user") || "{}");
     setCurrentUser(user);
 
-    socket.emit("user_online", user._id || user.username);
+    // Backend listeners ke mutabik events trigger karna
     socket.emit("join_room", params.id);
 
     socket.on("receive_message", (data) => {
       setMessages((prev) => [...prev, data]);
     });
 
-    socket.on("online_users", (users) => {
-      setOnlineUsers(users);
+    // 🟢 Backend se update_online_count sun-na
+    socket.on("update_online_count", (count) => {
+      setOnlineCount(count);
     });
 
     socket.on("user_typing", (username) => {
@@ -42,20 +49,25 @@ export default function RoomPage({ params }) {
     });
 
     return () => {
-      socket.emit("leave_room", params.id);
       socket.off("receive_message");
-      socket.off("online_users");
+      socket.off("update_online_count");
       socket.off("user_typing");
     };
   }, [params.id]);
 
+  // 🔄 REST API Call Se Purane Messages Load Karna
   useEffect(() => {
     const loadMessages = async () => {
       try {
-        const res = await fetch(`http://localhost:5000/api/messages/${params.id}`);
+        // 🚀 Localhost hata kar BACKEND_URL lagaya
+        const res = await fetch(`${BACKEND_URL}/api/messages/${params.id}`);
         const data = await res.json();
-        setMessages(data);
-      } catch (err) { console.log(err); }
+        if (Array.isArray(data)) {
+          setMessages(data);
+        }
+      } catch (err) { 
+        console.log("Error loading messages:", err); 
+      }
     };
     loadMessages();
   }, [params.id]);
@@ -110,14 +122,13 @@ export default function RoomPage({ params }) {
         audioChunksRef.current.push(event.data);
       };
 
-      mediaRecorder.onstop = () => {
+      mediaRecorder.current.onstop = () => {
         const audioBlob = new Blob(audioChunksRef.current, { type: "audio/webm" });
         const reader = new FileReader();
         reader.readAsDataURL(audioBlob);
         reader.onloadend = () => {
           sendMessage({ audio: reader.result }); // Base64 Audio sending
         };
-        // Tracks off karna taaki mic icon browser se gayab ho jaye after recording
         stream.getTracks().forEach(track => track.stop());
       };
 
@@ -144,7 +155,8 @@ export default function RoomPage({ params }) {
           <div>
             <h1 className="text-2xl font-black bg-gradient-to-r from-purple-400 to-orange-400 bg-clip-text text-transparent">#{params.id}</h1>
           </div>
-          <div className="text-green-400 text-sm font-semibold">● {onlineUsers.length} Online</div>
+          {/* 🟢 Live Count State Link Kar Diya */}
+          <div className="text-green-400 text-sm font-semibold">● {onlineCount} Online</div>
         </div>
 
         {/* Messages Layout */}
@@ -153,31 +165,37 @@ export default function RoomPage({ params }) {
             const myId = currentUser?._id || currentUser?.id;
             const senderId = typeof m.sender === "object" ? m.sender?._id : m.sender;
             const isMe = String(senderId) === String(myId);
-            const displayName = isMe ? (currentUser?.username || "Me") : (m.sender?.username || "Other User");
+
+            // Clean Display Name logic (Hamara WhatsApp Style "Me")
+            let displayName = "";
+            if (!isMe) {
+              displayName = typeof m.sender === "object" ? m.sender?.username : "Other User";
+            }
 
             return (
               <div key={i} className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}>
-                <span className="text-xs text-zinc-500 mb-1 px-1 font-semibold">{displayName}</span>
+                {displayName && (
+                  <span className="text-xs text-zinc-500 mb-1 px-1 font-semibold">{displayName}</span>
+                )}
                 
                 <div className={`p-4 max-w-[80%] rounded-2xl text-sm font-medium shadow-lg backdrop-blur-xl ${
-                  isMe ? "bg-purple-600/30 border border-purple-500/40 text-purple-200 rounded-tr-none" : "bg-white/5 border border-white/10 text-zinc-200 rounded-tl-none"
+                  isMe ? "bg-gradient-to-r from-purple-600 to-orange-500 text-white rounded-tr-none" : "bg-white/5 border border-white/10 text-zinc-200 rounded-tl-none"
                 }`}>
-                  {/* Dynamic Rendering Check */}
                   {m.text && <p className="mb-1">{m.text}</p>}
                   
-                  {/* 🖼️ Agar Image attachment hai */}
+                  {/* 🖼️ Image attachment */}
                   {m.file && m.fileType === "image" && (
                     <img src={m.file} alt="attachment" className="max-w-full max-h-60 rounded-xl object-contain mt-1" />
                   )}
 
-                  {/* 📄 Agar normal Koi Document file hai */}
+                  {/* 📄 Document file */}
                   {m.file && m.fileType === "file" && (
                     <a href={m.file} download={m.fileName} className="text-cyan-400 underline flex items-center gap-1 mt-1 break-all">
                       📁 {m.fileName || "Download File"}
                     </a>
                   )}
 
-                  {/* 🎙️ Agar Voice Audio Message hai */}
+                  {/* 🎙️ Voice Audio Message */}
                   {m.audio && (
                     <audio src={m.audio} controls className="mt-1 max-w-full custom-audio-player filter invert brightness-200" />
                   )}
@@ -190,16 +208,12 @@ export default function RoomPage({ params }) {
 
         {/* Input Controls Bar */}
         <div className="border-t border-zinc-900 p-5 bg-black/40 backdrop-blur-md sticky bottom-0 flex gap-3 items-center">
-          
-          {/* Hidden File Input */}
           <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept="image/*,application/pdf,text/plain" />
           
-          {/* Attachment Button */}
           <button onClick={() => fileInputRef.current.click()} className="p-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 transition text-zinc-300 active:scale-95 cursor-pointer" title="Attach file">
             📎
           </button>
 
-          {/* Text Input Box */}
           <input
             value={message}
             onChange={(e) => setMessage(e.target.value)}
@@ -209,7 +223,6 @@ export default function RoomPage({ params }) {
             onKeyDown={(e) => e.key === "Enter" && sendMessage()}
           />
 
-          {/* 🎙️ Voice Recorder Button */}
           <button 
             onClick={isRecording ? stopRecording : startRecording}
             className={`p-4 rounded-xl font-bold transition active:scale-95 cursor-pointer ${isRecording ? "bg-red-600 animate-pulse text-white" : "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"}`}
@@ -218,7 +231,6 @@ export default function RoomPage({ params }) {
             {isRecording ? "🛑 Stop" : "🎙️ Mic"}
           </button>
 
-          {/* Send Button */}
           <button onClick={() => sendMessage()} className="px-6 py-4 rounded-xl bg-gradient-to-r from-purple-600 to-orange-500 font-bold hover:scale-[1.02] active:scale-95 transition text-white shadow-md cursor-pointer">
             Send 🚀
           </button>
