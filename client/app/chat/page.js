@@ -3,8 +3,11 @@
 import { useState, useEffect } from "react";
 import io from "socket.io-client";
 
-// 🔌 Socket Connection (Apne backend port ke hisab se badal sakte hain, default: 5000)
-const socket = io("http://localhost:5000"); 
+// 🔌 Localhost mita kar Render ka URL dal diya hai aur fallback polling lagayi hai
+const socket = io("https://bakbak-backend-j1o6.onrender.com", {
+  withCredentials: true,
+  transports: ["websocket", "polling"]
+}); 
 
 export default function Chat() {
   const [message, setMessage] = useState("");
@@ -39,7 +42,6 @@ export default function Chat() {
   const sendMessage = () => {
     if (!message.trim()) return;
 
-    // Data structure me username ko sath bhejna taaki ID na dikhe
     const messageData = {
       room: roomId,
       text: message,
@@ -72,40 +74,37 @@ export default function Chat() {
         <div className="flex-1 overflow-y-auto space-y-4 mb-6 pr-2 custom-scrollbar">
           {messages.map((msg, index) => {
             
-            // Logged in user aur message sender ki IDs nikalna
-           // 🟢 PURE DYNAMIC LOGIC (BINA HARDCODE KE):
+            // 1. Local storage se dynamic ID nikalna
+            const myId = currentUser?._id || currentUser?.id;
 
-// 1. Local storage se dynamic ID nikalna (._id ya .id jo bhi available ho)
-const myId = currentUser?._id || currentUser?.id;
+            // 2. Message ke sender ki ID nikalna
+            const senderId = typeof msg.sender === "object" ? (msg.sender?._id || msg.sender?.id) : msg.sender;
 
-// 2. Message ke sender ki ID nikalna (agar object hai toh ._id, varna direct string ID)
-const senderId = typeof msg.sender === "object" ? (msg.sender?._id || msg.sender?.id) : msg.sender;
+            // 3. Dynamic comparison
+            const isMe = String(senderId) === String(myId);
 
-// 3. Dynamic comparison
-const isMe = String(senderId) === String(myId);
-
-// 4. Username display logic
-let displayName = "Other User";
-if (isMe) {
-  // Agar aap hain, toh local storage se aapka dynamic username dikhega
-  displayName = currentUser?.username || "Me";
-} else if (typeof msg.sender === "object" && msg.sender?.username) {
-  // Agar doosra user hai aur backend se populated data aaya hai
-  displayName = msg.sender.username;
-} else {
-  // Agar backend se abhi sirf string ID aa rahi hai, toh safe side username dikhao
-  displayName = msg.sender?.username || `User (${String(senderId).slice(-4)})`;
-}
+            // 4. Clean Username display logic (WhatsApp style)
+            let displayName = "";
+            if (!isMe) {
+              // Agar koi dusra user hai tabhi uska naam tay karo
+              if (typeof msg.sender === "object" && msg.sender?.username) {
+                displayName = msg.sender.username;
+              } else {
+                displayName = msg.sender?.username || `User (${String(senderId).slice(-4)})`;
+              }
+            }
 
             return (
               <div 
                 key={index} 
                 className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}
               >
-                {/* ID gayab! Ab yahan sunder sa Username dikhega */}
-                <span className="text-xs text-zinc-500 mb-1 px-1 font-semibold">
-                  {displayName}
-                </span>
+                {/* 👇 Agar mera message hai (displayName khali hai), toh upar space aur naam nahi dikhega */}
+                {displayName && (
+                  <span className="text-xs text-zinc-500 mb-1 px-1 font-semibold">
+                    {displayName}
+                  </span>
+                )}
                 
                 {/* Chat Bubble Layout */}
                 <div
