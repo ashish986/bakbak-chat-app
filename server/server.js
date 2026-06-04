@@ -42,7 +42,7 @@ app.options("*", (req, res) => {
 
 app.use(express.json());
 
-// 🟢 1. Socket.io Config (Yahan IO ban raha hai)
+// 🟢 1. Socket.io Config
 const io = new Server(server, {
   cors: {
     origin: allowedOrigins,
@@ -65,11 +65,10 @@ app.get("/", (req, res) => {
   res.json({ app: "BakBak API", status: "Running" });
 });
 
-
 // ========================================================
 // ⚡ 2. ACTIVE USERS CONFIG (IO KE NICHE, CONNECTION KE UPAR) ⚡
 // ========================================================
-let activeUsers = {}; // 👈 AB YAHAN RAKHO ISKO! Taaki IO iske niche initialize mile.
+let activeUsers = {}; 
 
 io.on("connection", (socket) => {
   console.log(`User connected: ${socket.id}`);
@@ -102,7 +101,23 @@ io.on("connection", (socket) => {
     socket.to(data.room).emit("receive_message", data);
   });
 
-  // 3. Jab koi user tab band kare ya browser leave kare
+  // ========================================================
+  // 👑 3. SUPER ADMIN KICK LOGIC (INSTANT ROOM PURGE) 👑
+  // ========================================================
+  socket.on("admin_kick_user", (data) => {
+    const { targetUsername, adminName } = data;
+    console.log(`🚫 Admin [${adminName}] is kicking out [${targetUsername}]`);
+
+    // Pure server-wide jitne bhi connected log hain unko inform karo
+    // Target user ka frontend isko catch karke turant bypass/disconnect handle karega
+    io.emit("user_got_kicked", {
+      targetUsername: targetUsername,
+      message: `Bhai, tu bohot ud raha tha! Admin (${adminName}) ne tujhe dande maar ke nikal diya hai! 🥾❌`
+    });
+  });
+  // ========================================================
+
+  // 4. Jab koi user tab band kare ya browser leave kare
   socket.on("disconnecting", () => {
     for (const room of socket.rooms) {
       if (room !== socket.id) {
