@@ -13,7 +13,7 @@ export default function Login() {
 
   // 🎭 Guest States for Modal
   const [showGuestModal, setShowGuestModal] = useState(false);
-  const [guestAge, setGuestAge] = useState("");
+  const [guestAge, setGuestAge] = useState("");     // ✅ Yeh variable sahi use hona chahiye
   const [guestGender, setGuestGender] = useState("");
 
   // 🔐 Regular User Login Handler
@@ -40,11 +40,6 @@ export default function Login() {
   const submitGuestLogin = () => {
     if (!guestAge || !guestGender) {
       alert("Bhai, Age aur Gender select karna zaroori hai! 🤥");
-      return;
-    }
-
-    if (parseInt(guestAge) < 13 || parseInt(guestAge) > 100) {
-      alert("Asli age dalo bhai! (13 se 100 ke beech)");
       return;
     }
 
@@ -125,23 +120,23 @@ export default function Login() {
             </h2>
             <p className="text-zinc-400 text-xs font-medium mb-6">BakBak me ghusne se pehle apni info set karo:</p>
 
-            {/* Age Input */}
-            <label className="text-xs font-bold text-zinc-400 block mb-1.5">Enter Age</label>
-{/* 🎒 NEW: Age Strict 18-100 Drop-down Menu */}
-<select
-  value={age}
-  onChange={(e) => setAge(e.target.value)}
-  className="w-full p-4 mb-4 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-400 outline-none focus:border-purple-500 focus:text-white text-sm font-semibold cursor-pointer"
->
-  <option value="" disabled className="bg-zinc-900 text-zinc-500">
-    Select Age
-  </option>
-  {Array.from({ length: 83 }, (_, i) => i + 18).map((num) => (
-    <option key={num} value={num} className="bg-zinc-900 text-white">
-      {num} Years
-    </option>
-  ))}
-</select>
+            {/* Age Dropdown Layer */}
+            <label className="text-xs font-bold text-zinc-400 block mb-1.5">Select Age</label>
+            {/* 🎒 FIXED: Changed age -> guestAge and setAge -> setGuestAge */}
+            <select
+              value={guestAge}
+              onChange={(e) => setGuestAge(e.target.value)}
+              className="w-full p-3 mb-4 rounded-xl bg-black/40 border border-white/5 text-zinc-300 outline-none focus:border-purple-500 text-sm font-semibold cursor-pointer"
+            >
+              <option value="" disabled className="bg-[#121217] text-zinc-500">
+                Choose Age (18-100)
+              </option>
+              {Array.from({ length: 83 }, (_, i) => i + 18).map((num) => (
+                <option key={num} value={num} className="bg-[#121217] text-white">
+                  {num} Years
+                </option>
+              ))}
+            </select>
 
             {/* Gender Selection */}
             <label className="text-xs font-bold text-zinc-400 block mb-1.5">Select Gender</label>
@@ -159,12 +154,14 @@ export default function Login() {
             {/* Action Buttons */}
             <div className="flex gap-2">
               <button
+                type="button"
                 onClick={() => setShowGuestModal(false)}
                 className="flex-1 py-3 rounded-xl bg-zinc-900 text-zinc-400 font-bold text-xs hover:bg-zinc-800 transition cursor-pointer"
               >
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={submitGuestLogin}
                 className="flex-1 py-3 rounded-xl bg-gradient-to-r from-purple-600 to-orange-500 text-white font-black text-xs hover:scale-[1.02] active:scale-95 transition cursor-pointer shadow-lg"
               >
