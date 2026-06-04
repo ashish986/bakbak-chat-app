@@ -3,12 +3,6 @@
 import { useState, useEffect, useRef } from "react";
 import io from "socket.io-client";
 
-// 🔌 Socket Connection
-const socket = io("https://bakbak-backend-j1o6.onrender.com", {
-  withCredentials: true,
-  transports: ["websocket", "polling"]
-}); 
-
 export default function Chat() {
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState([]);
@@ -18,6 +12,9 @@ export default function Chat() {
   const [isTyping, setIsTyping] = useState(false);
   const [typingUser, setTypingUser] = useState("");
   const typingTimeoutRef = useRef(null);
+  
+  // 🔌 Socket Connection Storage (Prevents duplicate connections on re-render)
+  const socketRef = useRef(null);
 
   const roomId = "general"; // Default chat room name
 
@@ -30,23 +27,34 @@ export default function Chat() {
       setCurrentUser(userObj);
     }
 
+    // 🌟 Initialize socket ONLY ONCE safely inside useRef
+    if (!socketRef.current) {
+      socketRef.current = io("https://bakbak-backend-j1o6.onrender.com", {
+        withCredentials: true,
+        transports: ["websocket", "polling"]
+      });
+    }
+
+    const socket = socketRef.current;
+
     socket.emit("join_room", roomId);
 
-    // 🔥 PREVENT DOUBLE LISTENERS: Pehle se chal rahe listeners ko mitao
+    // 📩 Message Receive hona 
     socket.off("receive_message");
-
-    // 📩 Message Receive hona (Filtered Text will arrive here directly from server)
     socket.on("receive_message", (data) => {
-      // 🌟 DUPLICATION PROTECTION: ID filtering matching mechanism
-      setMessages((prev) => {
-        const exists = prev.some((msg) => msg.id === data.id);
-        if (exists) return prev; // Do not add if already exists
-        return [...prev, data];
-      });
-
       // 🔔 Sound Effect & Auto-Read Logic
       const myId = userObj?._id || userObj?.id;
       const senderId = typeof data.sender === "object" ? (data.sender?._id || data.sender?.id) : data.sender;
+
+      // 🌟 ABSOLUTE BLOCK: State array update strict protection
+      setMessages((prev) => {
+        // Checking if message exact match is found
+        const isDuplicate = prev.some((msg) => msg.id === data.id);
+        if (isDuplicate) {
+          return prev; // Agar pehle se array me hai, toh return original state (no double render!)
+        }
+        return [...prev, data];
+      });
 
       if (String(senderId) !== String(myId)) {
         // Notification Sound play karo
@@ -83,6 +91,7 @@ export default function Chat() {
     });
 
     return () => {
+      // Clean up connection properly on exit
       socket.off("receive_message");
       socket.off("messages_read");
       socket.off("user_typing");
@@ -96,7 +105,7 @@ export default function Chat() {
 
     const myId = currentUser?._id || currentUser?.id;
     const messageData = {
-      id: `${myId}-${Date.now()}`, // Unique ID key for validation check
+      id: `msg-${myId}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`, // Hyper unique generated ID
       room: roomId,
       text: message.trim(),
       status: "sent", 
@@ -107,19 +116,19 @@ export default function Chat() {
       }
     };
 
-    // ONLY EMIT TO SERVER: Koi local state injection nahi hai yahan
-    socket.emit("send_message", messageData);
+    // Emit using active socket ref
+    socketRef.current.emit("send_message", messageData);
     setMessage("");
 
     // Typing handler reset instantly on dispatch
-    socket.emit("stop_typing", { room: roomId });
+    socketRef.current.emit("stop_typing", { room: roomId });
   };
 
   // ⌨️ Handle Input Change & Typing Indicator Trigger
   const handleInputChange = (e) => {
     setMessage(e.target.value);
 
-    socket.emit("typing", { 
+    socketRef.current.emit("typing", { 
       room: roomId, 
       username: currentUser?.username || "Someone",
       senderId: currentUser?._id || currentUser?.id 
@@ -128,7 +137,7 @@ export default function Chat() {
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
     
     typingTimeoutRef.current = setTimeout(() => {
-      socket.emit("stop_typing", { room: roomId });
+      socketRef.current.emit("stop_typing", { room: roomId });
     }, 2000);
   };
 
@@ -159,7 +168,7 @@ export default function Chat() {
 
             return (
               <div 
-                key={msg.id || msg.createdAt} 
+                key={msg.id} 
                 className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}
               >
                 {displayName && (
