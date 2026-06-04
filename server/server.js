@@ -28,7 +28,7 @@ app.use(cors({
   allowedHeaders: ["Content-Type", "Authorization"]
 }));
 
-// 🟢 Preflight Handling (Good practice)
+// 🟢 Preflight Handling
 app.options("*", (req, res) => {
   const origin = req.headers.origin;
   if (allowedOrigins.includes(origin)) {
@@ -42,13 +42,14 @@ app.options("*", (req, res) => {
 
 app.use(express.json());
 
-// 🟢 Socket.io
+// 🟢 Socket.io Config
 const io = new Server(server, {
   cors: {
     origin: allowedOrigins,
     methods: ["GET", "POST"],
     credentials: true
-  }
+  },
+  transports: ["websocket", "polling"] // Native mobile browser compatibility ke liye
 });
 
 // Database
@@ -64,7 +65,47 @@ app.get("/", (req, res) => {
   res.json({ app: "BakBak API", status: "Running" });
 });
 
-// 🟢 CRITICAL FIX: Bind to 0.0.0.0 for Render
+// ========================================================
+// ⚡ ADDED SOCKET.IO LIVE EVENTS LOGIC HERE ⚡
+// ========================================================
+io.on("connection", (socket) => {
+  console.log(`User connected: ${socket.id}`);
+
+  // 1. Frontend jab "join_room" emit karega
+  socket.on("join_room", (roomId) => {
+    socket.join(roomId);
+    console.log(`User joined room: ${roomId}`);
+
+    // Room ke total active users ka count nikalna
+    const clientCount = io.sockets.adapter.rooms.get(roomId)?.size || 0;
+    
+    // Poore room me sabko live count bhejna
+    io.to(roomId).emit("update_online_count", clientCount);
+  });
+
+  // 2. Frontend jab "send_message" karega
+  socket.on("send_message", (data) => {
+    // Mere alawa baaki sabhi room members ko message pass karna
+    socket.to(data.room).emit("receive_message", data);
+  });
+
+  // 3. Jab koi user tab band kare ya browser leave kare
+  socket.on("disconnecting", () => {
+    for (const room of socket.rooms) {
+      if (room !== socket.id) {
+        const clientCount = (io.sockets.adapter.rooms.get(room)?.size || 1) - 1;
+        socket.to(room).emit("update_online_count", clientCount);
+      }
+    }
+  });
+
+  socket.on("disconnect", () => {
+    console.log(`User disconnected: ${socket.id}`);
+  });
+});
+// ========================================================
+
+// 🟢 Bind to 0.0.0.0 for Render
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`🚀 Server Running On Port ${PORT}`);
