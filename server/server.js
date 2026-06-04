@@ -3,7 +3,6 @@ const express = require("express");
 const http = require("http");
 const cors = require("cors");
 const { Server } = require("socket.io");
-const Filter = require("bad-words"); // 🔥 Step A: Import Bad Words Filter
 const connectDB = require("./config/db");
 const authRoutes = require("./routes/authRoutes");
 const roomRoutes = require("./routes/roomRoutes");
@@ -13,12 +12,15 @@ const Message = require("./models/Message");
 const app = express();
 const server = http.createServer(app);
 
-// Initialize Filter
-const filter = new Filter();
-
-// 🔥 Step B: Custom Slang Words List (Optional)
-// Agar aapko kuch extra custom words ya local slangs block karne hain, toh yahan add kar sakte ho:
-filter.addWords(["badword1", "badword2", "spamtext"]);
+// 🔥 STRICT PROFANITY FILTER LIST (NO PACKAGES NEEDED)
+// Is list me jo bhi bad words tum block karna chahte ho, unhe lowercase (small letters) me add kar do
+const blacklistedSlangs = [
+  "motherfucker", 
+  "mother fucker",
+  "mf", 
+  "gaali1", 
+  "gaali2"
+];
 
 // 🟢 Allowed Origins
 const allowedOrigins = [
@@ -102,18 +104,21 @@ io.on("connection", (socket) => {
     io.emit("update_users_status", Object.values(activeUsers));
   });
 
-  // 2. Send Message (With Profanity Filter Enabled)
+  // 2. Send Message (With 100% Strict Regex Profanity Filter)
   socket.on("send_message", (data) => {
     const targetRoom = data.room || data.roomId;
     
-    // 🔥 Step C: Filter the message text safely
     let cleanText = data.text;
-    try {
-      if (data.text) {
-        cleanText = filter.clean(data.text);
-      }
-    } catch (error) {
-      console.log("Filter error, processing original text:", error);
+
+    // Direct String Search Logic - Case Insensitive
+    if (cleanText && typeof cleanText === "string") {
+      blacklistedSlangs.forEach((word) => {
+        // Regex specials characters to safely escape formatting tags
+        const escapedWord = word.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+        // 'gi' makes it global and case-insensitive (mOtHeRfUcKeR will also block)
+        const regex = new RegExp(escapedWord, "gi");
+        cleanText = cleanText.replace(regex, "****");
+      });
     }
 
     // Process cleaned data package
@@ -122,8 +127,8 @@ io.on("connection", (socket) => {
       text: cleanText
     };
 
-    // Broadcast cleaned text to everyone else in the room
-    socket.to(targetRoom).emit("receive_message", finalData);
+    // 🔥 CHANGED: 'socket.to' ki jagah 'io.to' kar diya hai taaki sender ke paas bhi starred text wapas aaye
+    io.to(targetRoom).emit("receive_message", finalData);
   });
 
   // 3. Mark As Read
