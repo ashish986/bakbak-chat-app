@@ -77,22 +77,49 @@ export default function RoomPage({ params }) {
   }, [messages]);
 
   // 🚀 1. TEXT MESSAGE SEND LOGIC
-  const sendMessage = (extraData = {}) => {
-    if (!message.trim() && !extraData.file && !extraData.audio) return;
+  // 🚀 UPDATED SEND MESSAGE FUNCTION WITH DATABASE STORAGE
+const sendMessage = async (extraData = {}) => {
+  if (!message.trim() && !extraData.file && !extraData.audio) return;
 
-    const user = JSON.parse(localStorage.getItem("user") || "{}");
-    const messageData = {
-      room: params.id,
-      text: message,
-      sender: { _id: user._id || user.id, username: user.username || "Me" },
-      createdAt: new Date(),
-      ...extraData // file ya audio format isme jud jayega
-    };
-
-    socket.emit("send_message", messageData);
-    setMessages((prev) => [...prev, messageData]);
-    setMessage("");
+  const user = JSON.parse(localStorage.getItem("user") || "{}");
+  const messageData = {
+    room: params.id,
+    text: message,
+    sender: { 
+      _id: user._id || user.id, 
+      username: user.username || "Me" 
+    },
+    createdAt: new Date(),
+    ...extraData // file ya audio features
   };
+
+  // 1. Live users ko turant dikhane ke liye socket emit (Real-time)
+  socket.emit("send_message", messageData);
+  setMessages((prev) => [...prev, messageData]);
+  setMessage("");
+
+  // 2. 🟢 DATABASE ME SAVE KARNE KE LIYE BACKEND KO REQUEST BHEJO
+  try {
+    await fetch(`${BACKEND_URL}/api/messages`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        room: params.id,
+        text: messageData.text,
+        sender: messageData.sender._id, // Backend sirf user ki ID mangta hai saving ke liye
+        file: extraData.file || null,
+        fileType: extraData.fileType || null,
+        fileName: extraData.fileName || null,
+        audio: extraData.audio || null
+      }),
+    });
+    console.log("Message database me safe ho gaya! 💾");
+  } catch (err) {
+    console.error("Database me save nahi ho paya:", err);
+  }
+};
 
   // 📂 2. IMAGE / ATTACHMENT HANDLER
   const handleFileChange = (e) => {
