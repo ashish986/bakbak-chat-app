@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import io from "socket.io-client";
 
-// 🔌 Localhost mita kar Render ka URL dal diya hai aur fallback polling lagayi hai
+// 🔌 Socket Connection
 const socket = io("https://bakbak-backend-j1o6.onrender.com", {
   withCredentials: true,
   transports: ["websocket", "polling"]
@@ -13,52 +13,113 @@ export default function Chat() {
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState([]);
   const [currentUser, setCurrentUser] = useState(null);
+  
+  // 🔮 Typing aur Real-time states
+  const [isTyping, setIsTyping] = useState(false);
+  const [typingUser, setTypingUser] = useState("");
+  const typingTimeoutRef = useRef(null);
 
   const roomId = "general"; // Default chat room name
 
-  // 🟢 1. Page load hote hi LocalStorage aur Socket events setup karna
+  // 🟢 1. Setup LocalStorage, Sockets aur Read Receipts
   useEffect(() => {
-    // LocalStorage se user data nikalna
     const userJson = localStorage.getItem("user");
+    let userObj = null;
     if (userJson) {
-      setCurrentUser(JSON.parse(userJson));
+      userObj = JSON.parse(userJson);
+      setCurrentUser(userObj);
     }
 
-    // Room join karne ka event bhejni
     socket.emit("join_room", roomId);
 
-    // Jab koi doosra message bheje, toh use list me jodhna
+    // 📩 Message Receive hona
     socket.on("receive_message", (data) => {
       setMessages((prev) => [...prev, data]);
+
+      // 🔔 Sound Effect & Auto-Read Logic
+      const myId = userObj?._id || userObj?.id;
+      const senderId = typeof data.sender === "object" ? (data.sender?._id || data.sender?.id) : data.sender;
+
+      if (String(senderId) !== String(myId)) {
+        // Notification Sound play karo
+        const audio = new Audio("/ping.mp3");
+        audio.volume = 0.4;
+        audio.play().catch((err) => console.log("Audio blocked:", err));
+
+        // Agar mai active hoon toh message ko 'read' mark karo
+        socket.emit("mark_as_read", { roomId, messageId: data.id || data.createdAt });
+      }
     });
 
-    // Cleanup functions
+    // ✔️✔️ Samne wale ne message read kar liya event listen karo
+    socket.on("messages_read", () => {
+      setMessages((prev) =>
+        prev.map((msg) => ({ ...msg, status: "read" }))
+      );
+    });
+
+    // ⌨️ Typing Indicators Listeners
+    socket.on("user_typing", (data) => {
+      const myId = userObj?._id || userObj?.id;
+      if (String(data.senderId) !== String(myId)) {
+        setIsTyping(true);
+        setTypingUser(data.username);
+      }
+    });
+
+    socket.on("user_stop_typing", () => {
+      setIsTyping(false);
+    });
+
     return () => {
       socket.off("receive_message");
+      socket.off("messages_read");
+      socket.off("user_typing");
+      socket.off("user_stop_typing");
     };
   }, []);
 
-  // 🚀 2. YEH HAI MAIN SEND MESSAGE FUNCTION
+  // 🚀 2. SEND MESSAGE FUNCTION (With 'sent' status)
   const sendMessage = () => {
     if (!message.trim()) return;
 
+    const myId = currentUser?._id || currentUser?.id;
     const messageData = {
+      id: `${myId}-${Date.now()}`, // Unique ID ticks tracking ke liye
       room: roomId,
       text: message,
+      status: "sent", // 🔥 Shuruat me status 'sent' rahega
+      createdAt: new Date().toISOString(),
       sender: {
-        _id: currentUser?._id || currentUser?.id,
+        _id: myId,
         username: currentUser?.username || "Me"
       }
     };
 
-    // Socket server ko data emit karna
     socket.emit("send_message", messageData);
-    
-    // Apni screen par message ko turant append karna
     setMessages((prev) => [...prev, messageData]);
-    
-    // Input box ko khali karna
     setMessage("");
+
+    // Typing band karo instantly send par
+    socket.emit("stop_typing", { roomId });
+  };
+
+  // ⌨️ Handle Input Change & Typing Indicator Trigger
+  const handleInputChange = (e) => {
+    setMessage(e.target.value);
+
+    socket.emit("typing", { 
+      roomId, 
+      username: currentUser?.username || "Someone",
+      senderId: currentUser?._id || currentUser?.id 
+    });
+
+    // Debounce: Agar user 2 second tak kuch na likhe toh typing rok do
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    
+    typingTimeoutRef.current = setTimeout(() => {
+      socket.emit("stop_typing", { roomId });
+    }, 2000);
   };
 
   return (
@@ -71,22 +132,14 @@ export default function Chat() {
         </h1>
 
         {/* Chat Messages Box */}
-        <div className="flex-1 overflow-y-auto space-y-4 mb-6 pr-2 custom-scrollbar">
+        <div className="flex-1 overflow-y-auto space-y-4 mb-4 pr-2 custom-scrollbar">
           {messages.map((msg, index) => {
-            
-            // 1. Local storage se dynamic ID nikalna
             const myId = currentUser?._id || currentUser?.id;
-
-            // 2. Message ke sender ki ID nikalna
             const senderId = typeof msg.sender === "object" ? (msg.sender?._id || msg.sender?.id) : msg.sender;
-
-            // 3. Dynamic comparison
             const isMe = String(senderId) === String(myId);
 
-            // 4. Clean Username display logic (WhatsApp style)
             let displayName = "";
             if (!isMe) {
-              // Agar koi dusra user hai tabhi uska naam tay karo
               if (typeof msg.sender === "object" && msg.sender?.username) {
                 displayName = msg.sender.username;
               } else {
@@ -99,7 +152,6 @@ export default function Chat() {
                 key={index} 
                 className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}
               >
-                {/* 👇 Agar mera message hai (displayName khali hai), toh upar space aur naam nahi dikhega */}
                 {displayName && (
                   <span className="text-xs text-zinc-500 mb-1 px-1 font-semibold">
                     {displayName}
@@ -107,25 +159,47 @@ export default function Chat() {
                 )}
                 
                 {/* Chat Bubble Layout */}
-                <div
-                  className={`p-4 max-w-[80%] rounded-2xl text-sm font-medium shadow-lg ${
-                    isMe
-                      ? "bg-gradient-to-r from-purple-600 to-orange-500 text-white rounded-tr-none"
-                      : "bg-white/5 border border-white/10 text-zinc-200 rounded-tl-none"
-                  }`}
-                >
-                  {msg.text}
+                <div className="relative group max-w-[80%] flex flex-col items-end">
+                  <div
+                    className={`p-4 rounded-2xl text-sm font-medium shadow-lg ${
+                      isMe
+                        ? "bg-gradient-to-r from-purple-600 to-orange-500 text-white rounded-tr-none"
+                        : "bg-white/5 border border-white/10 text-zinc-200 rounded-tl-none"
+                    }`}
+                  >
+                    {msg.text}
+                  </div>
+
+                  {/* 🔥 WHATSAPP STYLE TICK SYSTEM UI */}
+                  {isMe && (
+                    <div className="text-[10px] text-zinc-500 mt-1 flex items-center gap-1 px-1">
+                      {msg.status === "read" ? (
+                        <span className="text-sky-400 font-bold flex">✓✓</span> // Blue Double Tick
+                      ) : (
+                        <span className="text-zinc-500">✓</span> // Single Sent Tick
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             );
           })}
         </div>
 
+        {/* 🔮 Typing Indicator Area */}
+        <div className="h-6 mb-2">
+          {isTyping && (
+            <p className="text-xs text-purple-400 italic animate-pulse px-2">
+              {typingUser} is typing...
+            </p>
+          )}
+        </div>
+
         {/* Input Bar */}
         <div className="flex gap-4 bg-white/5 p-2 rounded-2xl border border-white/10 backdrop-blur-xl">
           <input
             value={message}
-            onChange={(e) => setMessage(e.target.value)}
+            onChange={handleInputChange}
             placeholder="Type your bakbak here..."
             className="flex-1 p-4 rounded-xl bg-black/40 border border-white/5 outline-none focus:border-purple-500 text-white placeholder-zinc-500 transition-all"
             onKeyDown={(e) => e.key === "Enter" && sendMessage()} 

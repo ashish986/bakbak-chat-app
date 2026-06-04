@@ -73,7 +73,7 @@ let activeUsers = {};
 io.on("connection", (socket) => {
   console.log(`User connected: ${socket.id}`);
 
-  // 1. Frontend jab "join_room" emit karega
+  // 1. Frontend "join_room" listener
   socket.on("join_room", (data) => {
     const roomId = typeof data === "string" ? data : data.room;
     const userData = data?.user;
@@ -92,32 +92,62 @@ io.on("connection", (socket) => {
     const clientCount = io.sockets.adapter.rooms.get(roomId)?.size || 0;
     io.to(roomId).emit("update_online_count", clientCount);
 
-    // Poore server par sabhi ko Online Users ki list bhej do
+    // Broadcast online list server-wide
     io.emit("update_users_status", Object.values(activeUsers));
   });
 
-  // 2. Frontend jab "send_message" karega
+  // 2. Frontend "send_message" listener
   socket.on("send_message", (data) => {
-    socket.to(data.room).emit("receive_message", data);
+    const targetRoom = data.room || data.roomId;
+    socket.to(targetRoom).emit("receive_message", data);
   });
 
   // ========================================================
-  // 👑 3. SUPER ADMIN KICK LOGIC (INSTANT ROOM PURGE) 👑
+  // 🔥 FEATURE: READ RECEIPTS EVENT (DOUBLE TICK) 🔥
+  // ========================================================
+  socket.on("mark_as_read", (data) => {
+    const targetRoom = data.room || data.roomId;
+    // Notify the room that messages have been read
+    io.to(targetRoom).emit("messages_read");
+    
+    // Optional Database synchronization
+    // Message.updateMany({ room: targetRoom, status: "sent" }, { $set: { status: "read" } }).catch(err => console.log(err));
+  });
+
+  // ========================================================
+  // ⌨️ FEATURE: TYPING INDICATORS EVENTS ⌨️
+  // ========================================================
+  socket.on("typing", (data) => {
+    const targetRoom = data.room || data.roomId;
+    // Broadcast typing status to everyone else in the room
+    socket.to(targetRoom).emit("user_typing", {
+      username: data.username,
+      senderId: data.senderId
+    });
+  });
+
+  socket.on("stop_typing", (data) => {
+    const targetRoom = data.room || data.roomId;
+    socket.to(targetRoom).emit("user_stop_typing");
+  });
+
+  // ========================================================
+  // 👑 FEATURE: SUPER ADMIN KICK LOGIC 👑
   // ========================================================
   socket.on("admin_kick_user", (data) => {
-    const { targetUsername, adminName } = data;
-    console.log(`🚫 Admin [${adminName}] is kicking out [${targetUsername}]`);
+    const { targetUsername, adminName, room } = data;
+    const targetRoom = room || "general";
+    console.log(`🚫 Admin [${adminName}] is removing [${targetUsername}]`);
 
-    // Pure server-wide jitne bhi connected log hain unko inform karo
-    // Target user ka frontend isko catch karke turant bypass/disconnect handle karega
-    io.emit("user_got_kicked", {
+    // Broadcast the kick event specifically to the active room instead of full server leak
+    io.to(targetRoom).emit("user_got_kicked", {
       targetUsername: targetUsername,
-      message: `Bhai, tu bohot ud raha tha! Admin (${adminName}) ne tujhe dande maar ke nikal diya hai! 🥾❌`
+      message: `Action Required: You have been removed from the room by Admin (${adminName}).`
     });
   });
   // ========================================================
 
-  // 4. Jab koi user tab band kare ya browser leave kare
+  // 4. Disconnect handling
   socket.on("disconnecting", () => {
     for (const room of socket.rooms) {
       if (room !== socket.id) {
@@ -134,7 +164,7 @@ io.on("connection", (socket) => {
       delete activeUsers[socket.id];
     }
 
-    // Refreshed list broadcast karo
+    // Refresh active status tracking
     io.emit("update_users_status", Object.values(activeUsers));
   });
 });
