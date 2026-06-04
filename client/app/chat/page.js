@@ -32,7 +32,7 @@ export default function Chat() {
 
     socket.emit("join_room", roomId);
 
-    // 📩 Message Receive hona
+    // 📩 Message Receive hona (Filtered Text will arrive here)
     socket.on("receive_message", (data) => {
       setMessages((prev) => [...prev, data]);
 
@@ -46,8 +46,8 @@ export default function Chat() {
         audio.volume = 0.4;
         audio.play().catch((err) => console.log("Audio blocked:", err));
 
-        // Agar mai active hoon toh message ko 'read' mark karo
-        socket.emit("mark_as_read", { roomId, messageId: data.id || data.createdAt });
+        // Mark as read execution
+        socket.emit("mark_as_read", { room: roomId, messageId: data.id || data.createdAt });
       }
     });
 
@@ -79,7 +79,7 @@ export default function Chat() {
     };
   }, []);
 
-  // 🚀 2. SEND MESSAGE FUNCTION (With 'sent' status)
+  // 🚀 2. SEND MESSAGE FUNCTION (With Server Pipeline Redirection)
   const sendMessage = () => {
     if (!message.trim()) return;
 
@@ -88,7 +88,7 @@ export default function Chat() {
       id: `${myId}-${Date.now()}`, // Unique ID ticks tracking ke liye
       room: roomId,
       text: message,
-      status: "sent", // 🔥 Shuruat me status 'sent' rahega
+      status: "sent", 
       createdAt: new Date().toISOString(),
       sender: {
         _id: myId,
@@ -96,12 +96,13 @@ export default function Chat() {
       }
     };
 
+    // 🔥 FIXED: Humne 'setMessages' direct state update hata diya hai.
+    // Ab text backend filter hoke direct 'receive_message' se append hoga.
     socket.emit("send_message", messageData);
-    setMessages((prev) => [...prev, messageData]);
     setMessage("");
 
-    // Typing band karo instantly send par
-    socket.emit("stop_typing", { roomId });
+    // Typing handler reset instantly on dispatch
+    socket.emit("stop_typing", { room: roomId });
   };
 
   // ⌨️ Handle Input Change & Typing Indicator Trigger
@@ -109,16 +110,15 @@ export default function Chat() {
     setMessage(e.target.value);
 
     socket.emit("typing", { 
-      roomId, 
+      room: roomId, 
       username: currentUser?.username || "Someone",
       senderId: currentUser?._id || currentUser?.id 
     });
 
-    // Debounce: Agar user 2 second tak kuch na likhe toh typing rok do
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
     
     typingTimeoutRef.current = setTimeout(() => {
-      socket.emit("stop_typing", { roomId });
+      socket.emit("stop_typing", { room: roomId });
     }, 2000);
   };
 
@@ -170,13 +170,13 @@ export default function Chat() {
                     {msg.text}
                   </div>
 
-                  {/* 🔥 WHATSAPP STYLE TICK SYSTEM UI */}
+                  {/* WHATSAPP STYLE TICK SYSTEM UI */}
                   {isMe && (
                     <div className="text-[10px] text-zinc-500 mt-1 flex items-center gap-1 px-1">
                       {msg.status === "read" ? (
-                        <span className="text-sky-400 font-bold flex">✓✓</span> // Blue Double Tick
+                        <span className="text-sky-400 font-bold flex">✓✓</span> 
                       ) : (
-                        <span className="text-zinc-500">✓</span> // Single Sent Tick
+                        <span className="text-zinc-500">✓</span> 
                       )}
                     </div>
                   )}
@@ -186,7 +186,7 @@ export default function Chat() {
           })}
         </div>
 
-        {/* 🔮 Typing Indicator Area */}
+        {/* Typing Indicator Area */}
         <div className="h-6 mb-2">
           {isTyping && (
             <p className="text-xs text-purple-400 italic animate-pulse px-2">
