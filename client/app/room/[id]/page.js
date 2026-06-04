@@ -4,19 +4,17 @@ import { useEffect, useRef, useState } from "react";
 import { io } from "socket.io-client";
 import Navbar from "../../../components/Navbar";
 
-// 🔌 Render Backend URL Set Kar Diya Hai Taaki Localhost Ka Kissa Khatam Ho Jaye
 const BACKEND_URL = "https://bakbak-backend-j1o6.onrender.com";
 
-const socket = io(BACKEND_URL, {
-  withCredentials: true,
-  transports: ["websocket", "polling"]
-});
+// Socket ko abhi bahar initialization bina static query ke rakhenge
+let socket;
 
-export default function RoomPage({ params }) {
+export default function RoomPage() {
+  const [roomId, setRoomId] = useState("");
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState([]);
   const [typingUser, setTypingUser] = useState("");
-  const [onlineCount, setOnlineCount] = useState(0); // 🟢 Simple Online Count State
+  const [onlineCount, setOnlineCount] = useState(0); 
   const [currentUser, setCurrentUser] = useState(null);
   
   // Voice Recording States
@@ -27,18 +25,38 @@ export default function RoomPage({ params }) {
   const bottomRef = useRef(null);
   const fileInputRef = useRef(null);
 
+  // 🕵️‍♂️ Step 1: Sabse pehle URL se exact Room ID nikalna bina kisi delay ke
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      // URL split karke aakhri part nikalna (e.g., /room/tech -> tech)
+      const pathParts = window.location.pathname.split("/");
+      const actualRoomId = pathParts[pathParts.length - 1];
+      
+      console.log("Strictly detected room ID from URL:", actualRoomId);
+      setRoomId(actualRoomId || "general");
+    }
+  }, []);
+
+  // 🔌 Step 2: Socket connections tabhi initialize karna jab Room ID mil jaye
+  useEffect(() => {
+    if (!roomId) return; // Jab tak ID na mile, kuch mat karo
+
     const user = JSON.parse(localStorage.getItem("user") || "{}");
     setCurrentUser(user);
 
-    // Backend listeners ke mutabik events trigger karna
-    socket.emit("join_room", params.id);
+    // Dynamic socket connection with active query parameters
+    socket = io(BACKEND_URL, {
+      withCredentials: true,
+      transports: ["websocket", "polling"]
+    });
+
+    // Backend room join trigger
+    socket.emit("join_room", roomId);
 
     socket.on("receive_message", (data) => {
       setMessages((prev) => [...prev, data]);
     });
 
-    // 🟢 Backend se update_online_count sun-na
     socket.on("update_online_count", (count) => {
       setOnlineCount(count);
     });
@@ -49,18 +67,23 @@ export default function RoomPage({ params }) {
     });
 
     return () => {
-      socket.off("receive_message");
-      socket.off("update_online_count");
-      socket.off("user_typing");
+      if (socket) {
+        socket.off("receive_message");
+        socket.off("update_online_count");
+        socket.off("user_typing");
+        socket.disconnect();
+      }
     };
-  }, [params.id]);
+  }, [roomId]);
 
-  // 🔄 REST API Call Se Purane Messages Load Karna
+  // 🔄 Step 3: REST API Chat History API Call
   useEffect(() => {
+    if (!roomId) return;
+
     const loadMessages = async () => {
       try {
-        // 🚀 Localhost hata kar BACKEND_URL lagaya
-        const res = await fetch(`${BACKEND_URL}/api/messages/${params.id}`);
+        console.log(`Fetching history for room: ${roomId}`);
+        const res = await fetch(`${BACKEND_URL}/api/messages/${roomId}`);
         const data = await res.json();
         if (Array.isArray(data)) {
           setMessages(data);
@@ -70,64 +93,60 @@ export default function RoomPage({ params }) {
       }
     };
     loadMessages();
-  }, [params.id]);
+  }, [roomId]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  // 🚀 1. TEXT MESSAGE SEND LOGIC
-  // 🚀 UPDATED SEND MESSAGE FUNCTION WITH DATABASE STORAGE
-const sendMessage = async (extraData = {}) => {
-  if (!message.trim() && !extraData.file && !extraData.audio) return;
+  // 🚀 MESSAGE SEND LOGIC
+  const sendMessage = async (extraData = {}) => {
+    if (!message.trim() && !extraData.file && !extraData.audio) return;
+    if (!socket) return;
 
-  const user = JSON.parse(localStorage.getItem("user") || "{}");
-  const messageData = {
-    room: params.id,
-    text: message,
-    sender: { 
-      _id: user._id || user.id, 
-      username: user.username || "Me" 
-    },
-    createdAt: new Date(),
-    ...extraData // file ya audio features
+    const user = JSON.parse(localStorage.getItem("user") || "{}");
+    const messageData = {
+      room: roomId, 
+      text: message,
+      sender: { 
+        _id: user._id || user.id, 
+        username: user.username || "Me" 
+      },
+      createdAt: new Date(),
+      ...extraData 
+    };
+
+    socket.emit("send_message", messageData);
+    setMessages((prev) => [...prev, messageData]);
+    setMessage("");
+
+    try {
+      await fetch(`${BACKEND_URL}/api/messages`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          room: roomId,
+          text: messageData.text,
+          sender: messageData.sender._id, 
+          file: extraData.file || null,
+          fileType: extraData.fileType || null,
+          fileName: extraData.fileName || null,
+          audio: extraData.audio || null
+        }),
+      });
+    } catch (err) {
+      console.error("Database save error:", err);
+    }
   };
 
-  // 1. Live users ko turant dikhane ke liye socket emit (Real-time)
-  socket.emit("send_message", messageData);
-  setMessages((prev) => [...prev, messageData]);
-  setMessage("");
-
-  // 2. 🟢 DATABASE ME SAVE KARNE KE LIYE BACKEND KO REQUEST BHEJO
-  try {
-    await fetch(`${BACKEND_URL}/api/messages`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        room: params.id,
-        text: messageData.text,
-        sender: messageData.sender._id, // Backend sirf user ki ID mangta hai saving ke liye
-        file: extraData.file || null,
-        fileType: extraData.fileType || null,
-        fileName: extraData.fileName || null,
-        audio: extraData.audio || null
-      }),
-    });
-    console.log("Message database me safe ho gaya! 💾");
-  } catch (err) {
-    console.error("Database me save nahi ho paya:", err);
-  }
-};
-
-  // 📂 2. IMAGE / ATTACHMENT HANDLER
   const handleFileChange = (e) => {
     const file = e.target.files[0];
     if (!file) return;
 
     const reader = new FileReader();
-    reader.readAsDataURL(file); // File ko base64 string me badalna
+    reader.readAsDataURL(file); 
     reader.onloadend = () => {
       sendMessage({
         file: reader.result,
@@ -137,7 +156,6 @@ const sendMessage = async (extraData = {}) => {
     };
   };
 
-  // 🎙️ 3. VOICE MESSAGE AUDIO HANDLER
   const startRecording = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -154,7 +172,7 @@ const sendMessage = async (extraData = {}) => {
         const reader = new FileReader();
         reader.readAsDataURL(audioBlob);
         reader.onloadend = () => {
-          sendMessage({ audio: reader.result }); // Base64 Audio sending
+          sendMessage({ audio: reader.result }); 
         };
         stream.getTracks().forEach(track => track.stop());
       };
@@ -180,9 +198,10 @@ const sendMessage = async (extraData = {}) => {
         {/* Header */}
         <div className="border-b border-zinc-800 p-5 flex justify-between items-center bg-black/20 backdrop-blur-md sticky top-0 z-10 pt-24">
           <div>
-            <h1 className="text-2xl font-black bg-gradient-to-r from-purple-400 to-orange-400 bg-clip-text text-transparent">#{params.id}</h1>
+            <h1 className="text-2xl font-black bg-gradient-to-r from-purple-400 to-orange-400 bg-clip-text text-transparent">
+              #{roomId || "loading..."}
+            </h1>
           </div>
-          {/* 🟢 Live Count State Link Kar Diya */}
           <div className="text-green-400 text-sm font-semibold">● {onlineCount} Online</div>
         </div>
 
@@ -193,7 +212,6 @@ const sendMessage = async (extraData = {}) => {
             const senderId = typeof m.sender === "object" ? m.sender?._id : m.sender;
             const isMe = String(senderId) === String(myId);
 
-            // Clean Display Name logic (Hamara WhatsApp Style "Me")
             let displayName = "";
             if (!isMe) {
               displayName = typeof m.sender === "object" ? m.sender?.username : "Other User";
@@ -210,19 +228,16 @@ const sendMessage = async (extraData = {}) => {
                 }`}>
                   {m.text && <p className="mb-1">{m.text}</p>}
                   
-                  {/* 🖼️ Image attachment */}
                   {m.file && m.fileType === "image" && (
                     <img src={m.file} alt="attachment" className="max-w-full max-h-60 rounded-xl object-contain mt-1" />
                   )}
 
-                  {/* 📄 Document file */}
                   {m.file && m.fileType === "file" && (
                     <a href={m.file} download={m.fileName} className="text-cyan-400 underline flex items-center gap-1 mt-1 break-all">
                       📁 {m.fileName || "Download File"}
                     </a>
                   )}
 
-                  {/* 🎙️ Voice Audio Message */}
                   {m.audio && (
                     <audio src={m.audio} controls className="mt-1 max-w-full custom-audio-player filter invert brightness-200" />
                   )}
