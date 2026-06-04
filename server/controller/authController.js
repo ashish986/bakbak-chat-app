@@ -3,21 +3,21 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 
 // ==========================================
-// 📝 1. SECURED SIGNUP CONTROLLER (FULLY LOCKED)
+// 📝 1. SECURED SIGNUP CONTROLLER
 // ==========================================
 exports.signup = async (req, res) => {
   try {
     const { username, email, password } = req.body;
 
     if (!username || !email || !password) {
-      return res.status(400).json({ message: "Bhai, saare fields bharo! 🧐" });
+      return res.status(400).json({ message: "All fields are required!" });
     }
 
-    // 🛑 ANTI-BYPASS LOCK: Ab koi bhi admin_boss86 nahi bana payega (Strict lower-case checking)
+    // 🛑 ANTI-BYPASS LOCK
     const cleanedUsername = username.trim().toLowerCase();
     if (cleanedUsername === "admin_boss86") {
       return res.status(403).json({
-        message: "Bhai, ye system ka VIP username hai! Kisi aur naam se try karo. 🚫"
+        message: "This username is reserved by the system. Please choose another one."
       });
     }
 
@@ -25,7 +25,7 @@ exports.signup = async (req, res) => {
     const existingEmail = await User.findOne({ email: email.toLowerCase() });
     if (existingEmail) {
       return res.status(400).json({
-        message: "Bhai, ye Email pehle se register hai! 😲"
+        message: "This Email is already registered!"
       });
     }
 
@@ -35,7 +35,7 @@ exports.signup = async (req, res) => {
     });
     if (existingUsername) {
       return res.status(400).json({
-        message: "Bhai, ye Username pehle se kisi ne le rakha hai! Kuch alag rakho. 😎"
+        message: "This Username is already taken! Please try another one."
       });
     }
 
@@ -47,7 +47,7 @@ exports.signup = async (req, res) => {
       username: username.trim(),
       email: email.toLowerCase(),
       password: hash,
-      role: "user" // Aam janta hamesha default user hi banegi
+      role: "user"
     });
 
     // Generate JWT Token
@@ -73,7 +73,7 @@ exports.signup = async (req, res) => {
 };
 
 // ==========================================
-// 🔐 2. LOGIN WITH STRICT PASSWORD & DB VERIFICATION
+// 🔐 2. LOGIN CONTROLLER
 // ==========================================
 exports.login = async (req, res) => {
   try {
@@ -81,11 +81,11 @@ exports.login = async (req, res) => {
 
     if (!identifier || !password) {
       return res.status(400).json({
-        message: "Bhai, saare fields bharna zaroori hai!"
+        message: "All fields are required!"
       });
     }
 
-    // 🔍 SMART MONGODB QUERY: Email ya Username dono me search karo
+    // 🔍 SMART MONGODB QUERY
     const user = await User.findOne({
       $or: [
         { email: identifier.toLowerCase() },
@@ -95,24 +95,22 @@ exports.login = async (req, res) => {
 
     if (!user) {
       return res.status(404).json({
-        message: "Bhai, aisa koi user mila hi nahi! Dubara check karo. 🧐"
+        message: "No user found with these credentials! Please check again."
       });
     }
 
-    // 🔑 PASSWORD VALIDATION (Bcrypt check)
+    // 🔑 PASSWORD VALIDATION
     const match = await bcrypt.compare(password, user.password);
     if (!match) {
       return res.status(400).json({
-        message: "Galat password daal rahe ho bhai! 🤫❌"
+        message: "Incorrect password! Please try again."
       });
     }
 
     // 👑 ROLE ASSIGNMENT LAYER
     let userRole = user.role || "user";
-    
-    // Agar exact username 'admin_boss86' password clear karke aaya hai:
     if (user.username === "admin_boss86") {
-      userRole = "admin"; // Direct Boss mode assign karo!
+      userRole = "admin";
     }
 
     // Generate JWT Token
@@ -128,7 +126,7 @@ exports.login = async (req, res) => {
         _id: user._id,
         username: user.username,
         email: user.email,
-        role: userRole // Verified role frontend par jayega
+        role: userRole
       }
     });
 
@@ -146,37 +144,36 @@ exports.forgotPassword = async (req, res) => {
 
     if (!email || !newPassword) {
       return res.status(400).json({
-        message: "Bhai, Email aur Naya Password dono daalo! 🧐"
+        message: "Email and New Password are required fields!"
       });
     }
 
-    // 🔍 User ko dhoondo database me
+    // 🔍 Find User
     const user = await User.findOne({ email: email.toLowerCase() });
     if (!user) {
       return res.status(404).json({
-        message: "Bhai, is email se koi account nahi mila! 😲"
+        message: "No account found with this email address!"
       });
     }
 
-    // 🛑 STRICTOR ADMIN SECURITY LOCK:
-    // Agar koi bahar ka banda 'admin_boss86' ka password reset maarne ki soche
+    // 🛑 STRICTOR ADMIN SECURITY LOCK
     if (user.username === "admin_boss86") {
       if (adminResetToken !== "BOSS_RESET_99") {
         return res.status(403).json({
-          message: "Arey shane! Admin ka password badalna bacchon ka khel nahi hai! 🚫❌"
+          message: "Unauthorized! Invalid Admin Security Token."
         });
       }
     }
 
-    // Naye password ko hash karo
+    // Hash new password
     const hash = await bcrypt.hash(newPassword, 10);
 
-    // Database me password badal do
+    // Save in DB
     user.password = hash;
     await user.save();
 
     res.json({
-      message: "Mubarak ho bhai! Password successfully badal gaya hai. 🎉"
+      message: "Password reset successful! You can now log in with your new password."
     });
 
   } catch (err) {

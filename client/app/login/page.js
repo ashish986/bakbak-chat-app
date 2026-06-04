@@ -16,7 +16,7 @@ export default function Login() {
   const [guestAge, setGuestAge] = useState("");     
   const [guestGender, setGuestGender] = useState("");
 
-  // 🔑 Forgot Password States (NEW)
+  // 🔑 Forgot Password States
   const [showForgotModal, setShowForgotModal] = useState(false);
   const [forgotEmail, setForgotEmail] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -26,7 +26,7 @@ export default function Login() {
   // 🔐 Regular User / Admin Login Handler
   const login = async () => {
     if (!identifier || !password) {
-      alert("Bhai, details toh bharo pehle! 🧐");
+      alert("Please fill in all the required details!");
       return;
     }
     try {
@@ -44,10 +44,10 @@ export default function Login() {
     }
   };
 
-  // 🔄 Password Reset Handler (NEW)
+  // 🔄 Password Reset Handler
   const handleResetPassword = async () => {
     if (!forgotEmail || !newPassword) {
-      alert("Bhai, saare fields bharo! 🧐");
+      alert("Please fill in all the fields!");
       return;
     }
     try {
@@ -58,8 +58,7 @@ export default function Login() {
         adminResetToken: adminToken 
       });
       alert(res.data.message);
-      setShowForgotModal(false); // Modal close kar do
-      // Fields clear karo
+      setShowForgotModal(false);
       setForgotEmail("");
       setNewPassword("");
       setAdminToken("");
@@ -73,7 +72,7 @@ export default function Login() {
   // 🔥 Guest Login
   const submitGuestLogin = () => {
     if (!guestAge || !guestGender) {
-      alert("Bhai, Age aur Gender select karna zaroori hai! 🤥");
+      alert("Age and Gender selection is required to proceed!");
       return;
     }
     const randomId = Math.floor(1000 + Math.random() * 9000); 
@@ -113,7 +112,6 @@ export default function Login() {
           className="w-full p-4 rounded-xl bg-black/40 border border-white/10 outline-none mb-2 text-white font-semibold text-sm focus:border-purple-500 transition"
         />
 
-        {/* 🛠️ CLICKABLE LINK: Opens Popup Modal directly on this page */}
         <div className="w-full flex justify-end mb-6 px-1">
           <span 
             onClick={() => setShowForgotModal(true)} 
@@ -154,7 +152,7 @@ export default function Login() {
             <h2 className="text-xl font-black text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-orange-400 mb-1">
               Guest Verification 🕵️‍♂️
             </h2>
-            <p className="text-zinc-400 text-xs font-medium mb-6">BakBak me ghusne se pehle apni info set karo:</p>
+            <p className="text-zinc-400 text-xs font-medium mb-6">Please set your info before entering the room:</p>
             <label className="text-xs font-bold text-zinc-400 block mb-1.5">Select Age</label>
             <select
               value={guestAge}
@@ -185,14 +183,14 @@ export default function Login() {
         </div>
       )}
 
-      {/* 🔑 NEW: POPUP MODAL FOR FORGOT PASSWORD */}
+      {/* 🔑 POPUP MODAL FOR FORGOT PASSWORD */}
       {showForgotModal && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center z-50 p-4">
           <div className="w-full max-w-sm p-6 rounded-2xl border border-orange-500/20 bg-[#121217] shadow-2xl">
             <h2 className="text-xl font-black text-transparent bg-clip-text bg-gradient-to-r from-orange-400 to-red-400 mb-1">
               Reset Password 🔑
             </h2>
-            <p className="text-zinc-400 text-xs font-medium mb-6">Apna registered email aur naya password daalo:</p>
+            <p className="text-zinc-400 text-xs font-medium mb-6">Enter your registered email and new password:</p>
 
             <input
               type="email"
@@ -210,7 +208,6 @@ export default function Login() {
               className="w-full p-3 mb-4 rounded-xl bg-black/40 border border-white/5 text-white outline-none focus:border-orange-500 text-sm font-semibold"
             />
 
-            {/* Admin Security Token Input (Sirf tabhi dikhega jab email me 'admin' keyword hoga) */}
             {forgotEmail.toLowerCase().includes("admin") && (
               <input
                 type="text"
