@@ -12,8 +12,7 @@ const Message = require("./models/Message");
 const app = express();
 const server = http.createServer(app);
 
-// 🔥 STRICT PROFANITY FILTER LIST (NO PACKAGES NEEDED)
-// Is list me jo bhi bad words tum block karna chahte ho, unhe lowercase (small letters) me add kar do
+// 🔥 STRICT PROFANITY FILTER LIST
 const blacklistedSlangs = [
   "motherfucker", 
   "mother fucker",
@@ -75,9 +74,7 @@ app.get("/", (req, res) => {
   res.json({ app: "BakBak API", status: "Running" });
 });
 
-// ========================================================
-// ⚡ ACTIVE USERS CONFIG ⚡
-// ========================================================
+// Active Users State
 let activeUsers = {}; 
 
 io.on("connection", (socket) => {
@@ -104,15 +101,12 @@ io.on("connection", (socket) => {
     io.emit("update_users_status", Object.values(activeUsers));
   });
 
-  // 2. Send Message (With 100% Strict Regex Profanity Filter)
-  // ========================================================
-  // ⚡ 2. SEND MESSAGE ENGINE WITH STABLE RE-DIRECTION ⚡
-  // ========================================================
+  // 2. Send Message (Standard Pipeline with Server-Side Filter Execution)
   socket.on("send_message", (data) => {
     const targetRoom = data.room || data.roomId;
     let cleanText = data.text;
 
-    // Strict Profanity Filter (Case Insensitive)
+    // Filter processing
     if (cleanText && typeof cleanText === "string") {
       blacklistedSlangs.forEach((word) => {
         const escapedWord = word.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
@@ -121,18 +115,13 @@ io.on("connection", (socket) => {
       });
     }
 
-    // Filtered packet ready karo
     const finalData = {
       ...data,
       text: cleanText
     };
 
-    // 🌟 FIX DUPLICATION PIPELINE:
-    // 1. Room ke baaki sabhi users ko filtered message bhejo
-    socket.to(targetRoom).emit("receive_message", finalData);
-    
-    // 2. Sirf bhejnewale (current user) ko filtered message wapas bhejo
-    socket.emit("receive_message", finalData);
+    // 🌟 STANDARD BROADCAST WAY: Pure room ko ek hi baar bhejo
+    io.to(targetRoom).emit("receive_message", finalData);
   });
 
   // 3. Mark As Read
@@ -186,7 +175,6 @@ io.on("connection", (socket) => {
   });
 });
 
-// 🟢 Bind to 0.0.0.0 for Render
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`🚀 Server Running On Port ${PORT}`);

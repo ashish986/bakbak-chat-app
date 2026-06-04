@@ -3,19 +3,19 @@
 import { useState, useEffect, useRef } from "react";
 import io from "socket.io-client";
 
+const socket = io("https://bakbak-backend-j1o6.onrender.com", {
+  withCredentials: true,
+  transports: ["websocket", "polling"]
+}); 
+
 export default function Chat() {
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState([]);
   const [currentUser, setCurrentUser] = useState(null);
   
-  // 🔮 Typing aur Real-time states
   const [isTyping, setIsTyping] = useState(false);
   const [typingUser, setTypingUser] = useState("");
   const typingTimeoutRef = useRef(null);
-  
-  // 🔥 Strict Lock State (Double sending rokne ke liye)
-  const isSendingRef = useRef(false);
-  const socketRef = useRef(null);
 
   const roomId = "general"; 
 
@@ -27,28 +27,21 @@ export default function Chat() {
       setCurrentUser(userObj);
     }
 
-    if (!socketRef.current) {
-      socketRef.current = io("https://bakbak-backend-j1o6.onrender.com", {
-        withCredentials: true,
-        transports: ["websocket", "polling"]
-      });
-    }
+    // Pass user object safely during room join
+    socket.emit("join_room", { room: roomId, user: userObj });
 
-    const socket = socketRef.current;
-    socket.emit("join_room", roomId);
-
-    // 📩 Receive Message Listener
     socket.off("receive_message");
     socket.on("receive_message", (data) => {
-      const myId = userObj?._id || userObj?.id;
-      const senderId = typeof data.sender === "object" ? (data.sender?._id || data.sender?.id) : data.sender;
-
+      // 🌟 STOPS DUPLICATES AT ARRAY STATE LEVEL:
       setMessages((prev) => {
-        // Strict mapping over ID strings
-        const isDuplicate = prev.some((msg) => String(msg.id) === String(data.id));
-        if (isDuplicate) return prev; 
+        const matchingId = data.id || data.createdAt;
+        const exists = prev.some((msg) => (msg.id || msg.createdAt) === matchingId);
+        if (exists) return prev; 
         return [...prev, data];
       });
+
+      const myId = userObj?._id || userObj?.id;
+      const senderId = typeof data.sender === "object" ? (data.sender?._id || data.sender?.id) : data.sender;
 
       if (String(senderId) !== String(myId)) {
         const audio = new Audio("/ping.mp3");
@@ -86,24 +79,15 @@ export default function Chat() {
     };
   }, []);
 
-  // 🚀 2. SEND MESSAGE FUNCTION WITH LOCK SYSTEM
-  const sendMessage = (e) => {
-    if (e) {
-      e.preventDefault(); // Browser ke default Enter key behaviour ko roko
-      e.stopPropagation();
-    }
-
-    // Check if input is empty OR already sending process is on
-    if (!message.trim() || isSendingRef.current) return;
-
-    // 🔒 Lock Lagao
-    isSendingRef.current = true;
+  const sendMessage = () => {
+    if (!message.trim()) return;
 
     const myId = currentUser?._id || currentUser?.id;
-    const uniqueMessageId = `msg-${myId}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+    // Build an absolutely unique ID for mapping keys
+    const uniqueId = `msg-${myId}-${Date.now()}`;
 
     const messageData = {
-      id: uniqueMessageId, 
+      id: uniqueId, 
       room: roomId,
       text: message.trim(),
       status: "sent", 
@@ -114,20 +98,15 @@ export default function Chat() {
       }
     };
 
-    socketRef.current.emit("send_message", messageData);
+    socket.emit("send_message", messageData);
     setMessage("");
-    socketRef.current.emit("stop_typing", { room: roomId });
-
-    // 🔓 Lock kholo 300ms baad taaki double click fail ho jaye
-    setTimeout(() => {
-      isSendingRef.current = false;
-    }, 300);
+    socket.emit("stop_typing", { room: roomId });
   };
 
   const handleInputChange = (e) => {
     setMessage(e.target.value);
 
-    socketRef.current.emit("typing", { 
+    socket.emit("typing", { 
       room: roomId, 
       username: currentUser?.username || "Someone",
       senderId: currentUser?._id || currentUser?.id 
@@ -136,7 +115,7 @@ export default function Chat() {
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
     
     typingTimeoutRef.current = setTimeout(() => {
-      socketRef.current.emit("stop_typing", { room: roomId });
+      socket.emit("stop_typing", { room: roomId });
     }, 2000);
   };
 
@@ -144,12 +123,10 @@ export default function Chat() {
     <div className="min-h-screen bg-[#0b0b0f] text-white p-6 pt-24">
       <div className="max-w-2xl mx-auto flex flex-col h-[85vh]">
         
-        {/* Header */}
         <h1 className="text-4xl font-black mb-6 bg-gradient-to-r from-purple-400 to-orange-400 bg-clip-text text-transparent">
           BakBak Room 💬
         </h1>
 
-        {/* Chat Messages Box */}
         <div className="flex-1 overflow-y-auto space-y-4 mb-4 pr-2 custom-scrollbar">
           {messages.map((msg) => {
             const myId = currentUser?._id || currentUser?.id;
@@ -165,9 +142,12 @@ export default function Chat() {
               }
             }
 
+            // 🌟 Use unique key identification
+            const renderKey = msg.id || msg.createdAt;
+
             return (
               <div 
-                key={msg.id} 
+                key={renderKey} 
                 className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}
               >
                 {displayName && (
@@ -176,7 +156,6 @@ export default function Chat() {
                   </span>
                 )}
                 
-                {/* Chat Bubble Layout */}
                 <div className="relative group max-w-[80%] flex flex-col items-end">
                   <div
                     className={`p-4 rounded-2xl text-sm font-medium shadow-lg ${
@@ -188,7 +167,6 @@ export default function Chat() {
                     {msg.text}
                   </div>
 
-                  {/* TICK UI */}
                   {isMe && (
                     <div className="text-[10px] text-zinc-500 mt-1 flex items-center gap-1 px-1">
                       {msg.status === "read" ? (
@@ -204,7 +182,6 @@ export default function Chat() {
           })}
         </div>
 
-        {/* Typing Indicator Area */}
         <div className="h-6 mb-2">
           {isTyping && (
             <p className="text-xs text-purple-400 italic animate-pulse px-2">
@@ -213,25 +190,22 @@ export default function Chat() {
           )}
         </div>
 
-        {/* Input Bar Layer Wrapped inside safe Form tag */}
-        <form 
-          onSubmit={sendMessage}
-          className="flex gap-4 bg-white/5 p-2 rounded-2xl border border-white/10 backdrop-blur-xl"
-        >
+        <div className="flex gap-4 bg-white/5 p-2 rounded-2xl border border-white/10 backdrop-blur-xl">
           <input
             value={message}
             onChange={handleInputChange}
             placeholder="Type your bakbak here..."
             className="flex-1 p-4 rounded-xl bg-black/40 border border-white/5 outline-none focus:border-purple-500 text-white placeholder-zinc-500 transition-all"
+            onKeyDown={(e) => e.key === "Enter" && sendMessage()} 
           />
 
           <button
-            type="submit"
+            onClick={sendMessage}
             className="px-6 rounded-xl bg-gradient-to-r from-purple-600 to-orange-500 font-bold hover:scale-[1.02] active:scale-95 transition-all text-white shadow-md"
           >
             Send
           </button>
-        </form>
+        </div>
 
       </div>
     </div>
