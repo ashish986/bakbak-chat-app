@@ -32,9 +32,14 @@ export default function Chat() {
 
     socket.emit("join_room", roomId);
 
-    // 📩 Message Receive hona (Filtered Text will arrive here)
+    // 📩 Message Receive hona (Filtered Text will arrive here directly from server)
     socket.on("receive_message", (data) => {
-      setMessages((prev) => [...prev, data]);
+      // 🌟 DUPLICATION PROTECTION: Check if message with same unique ID already exists
+      setMessages((prev) => {
+        const exists = prev.some((msg) => msg.id === data.id);
+        if (exists) return prev; // Agar ID match ho gayi toh duplicate block kar do
+        return [...prev, data];
+      });
 
       // 🔔 Sound Effect & Auto-Read Logic
       const myId = userObj?._id || userObj?.id;
@@ -79,15 +84,15 @@ export default function Chat() {
     };
   }, []);
 
-  // 🚀 2. SEND MESSAGE FUNCTION (With Server Pipeline Redirection)
+  // 🚀 2. SEND MESSAGE FUNCTION
   const sendMessage = () => {
     if (!message.trim()) return;
 
     const myId = currentUser?._id || currentUser?.id;
     const messageData = {
-      id: `${myId}-${Date.now()}`, // Unique ID ticks tracking ke liye
+      id: `${myId}-${Date.now()}`, // Unique ID key for validation check
       room: roomId,
-      text: message,
+      text: message.trim(),
       status: "sent", 
       createdAt: new Date().toISOString(),
       sender: {
@@ -96,8 +101,7 @@ export default function Chat() {
       }
     };
 
-    // 🔥 FIXED: Humne 'setMessages' direct state update hata diya hai.
-    // Ab text backend filter hoke direct 'receive_message' se append hoga.
+    // ONLY EMIT TO SERVER: Koi local state injection nahi hai yahan
     socket.emit("send_message", messageData);
     setMessage("");
 
@@ -133,7 +137,7 @@ export default function Chat() {
 
         {/* Chat Messages Box */}
         <div className="flex-1 overflow-y-auto space-y-4 mb-4 pr-2 custom-scrollbar">
-          {messages.map((msg, index) => {
+          {messages.map((msg) => {
             const myId = currentUser?._id || currentUser?.id;
             const senderId = typeof msg.sender === "object" ? (msg.sender?._id || msg.sender?.id) : msg.sender;
             const isMe = String(senderId) === String(myId);
@@ -147,9 +151,10 @@ export default function Chat() {
               }
             }
 
+            // 🌟 Using custom unique generated string ID instead of unstable index key array rendering
             return (
               <div 
-                key={index} 
+                key={msg.id || msg.createdAt} 
                 className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}
               >
                 {displayName && (

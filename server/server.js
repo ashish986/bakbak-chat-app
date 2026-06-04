@@ -105,30 +105,34 @@ io.on("connection", (socket) => {
   });
 
   // 2. Send Message (With 100% Strict Regex Profanity Filter)
+  // ========================================================
+  // ⚡ 2. SEND MESSAGE ENGINE WITH STABLE RE-DIRECTION ⚡
+  // ========================================================
   socket.on("send_message", (data) => {
     const targetRoom = data.room || data.roomId;
-    
     let cleanText = data.text;
 
-    // Direct String Search Logic - Case Insensitive
+    // Strict Profanity Filter (Case Insensitive)
     if (cleanText && typeof cleanText === "string") {
       blacklistedSlangs.forEach((word) => {
-        // Regex specials characters to safely escape formatting tags
         const escapedWord = word.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
-        // 'gi' makes it global and case-insensitive (mOtHeRfUcKeR will also block)
         const regex = new RegExp(escapedWord, "gi");
         cleanText = cleanText.replace(regex, "****");
       });
     }
 
-    // Process cleaned data package
+    // Filtered packet ready karo
     const finalData = {
       ...data,
       text: cleanText
     };
 
-    // 🔥 CHANGED: 'socket.to' ki jagah 'io.to' kar diya hai taaki sender ke paas bhi starred text wapas aaye
-    io.to(targetRoom).emit("receive_message", finalData);
+    // 🌟 FIX DUPLICATION PIPELINE:
+    // 1. Room ke baaki sabhi users ko filtered message bhejo
+    socket.to(targetRoom).emit("receive_message", finalData);
+    
+    // 2. Sirf bhejnewale (current user) ko filtered message wapas bhejo
+    socket.emit("receive_message", finalData);
   });
 
   // 3. Mark As Read
