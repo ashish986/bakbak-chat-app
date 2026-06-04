@@ -3,6 +3,7 @@ const express = require("express");
 const http = require("http");
 const cors = require("cors");
 const { Server } = require("socket.io");
+const Filter = require("bad-words"); // 🔥 Step A: Import Bad Words Filter
 const connectDB = require("./config/db");
 const authRoutes = require("./routes/authRoutes");
 const roomRoutes = require("./routes/roomRoutes");
@@ -11,6 +12,13 @@ const Message = require("./models/Message");
 
 const app = express();
 const server = http.createServer(app);
+
+// Initialize Filter
+const filter = new Filter();
+
+// 🔥 Step B: Custom Slang Words List (Optional)
+// Agar aapko kuch extra custom words ya local slangs block karne hain, toh yahan add kar sakte ho:
+filter.addWords(["badword1", "badword2", "spamtext"]);
 
 // 🟢 Allowed Origins
 const allowedOrigins = [
@@ -42,7 +50,7 @@ app.options("*", (req, res) => {
 
 app.use(express.json());
 
-// 🟢 1. Socket.io Config
+// 🟢 Socket.io Config
 const io = new Server(server, {
   cors: {
     origin: allowedOrigins,
@@ -66,14 +74,14 @@ app.get("/", (req, res) => {
 });
 
 // ========================================================
-// ⚡ 2. ACTIVE USERS CONFIG (IO KE NICHE, CONNECTION KE UPAR) ⚡
+// ⚡ ACTIVE USERS CONFIG ⚡
 // ========================================================
 let activeUsers = {}; 
 
 io.on("connection", (socket) => {
   console.log(`User connected: ${socket.id}`);
 
-  // 1. Frontend "join_room" listener
+  // 1. Join Room
   socket.on("join_room", (data) => {
     const roomId = typeof data === "string" ? data : data.room;
     const userData = data?.user;
@@ -91,35 +99,42 @@ io.on("connection", (socket) => {
 
     const clientCount = io.sockets.adapter.rooms.get(roomId)?.size || 0;
     io.to(roomId).emit("update_online_count", clientCount);
-
-    // Broadcast online list server-wide
     io.emit("update_users_status", Object.values(activeUsers));
   });
 
-  // 2. Frontend "send_message" listener
+  // 2. Send Message (With Profanity Filter Enabled)
   socket.on("send_message", (data) => {
     const targetRoom = data.room || data.roomId;
-    socket.to(targetRoom).emit("receive_message", data);
+    
+    // 🔥 Step C: Filter the message text safely
+    let cleanText = data.text;
+    try {
+      if (data.text) {
+        cleanText = filter.clean(data.text);
+      }
+    } catch (error) {
+      console.log("Filter error, processing original text:", error);
+    }
+
+    // Process cleaned data package
+    const finalData = {
+      ...data,
+      text: cleanText
+    };
+
+    // Broadcast cleaned text to everyone else in the room
+    socket.to(targetRoom).emit("receive_message", finalData);
   });
 
-  // ========================================================
-  // 🔥 FEATURE: READ RECEIPTS EVENT (DOUBLE TICK) 🔥
-  // ========================================================
+  // 3. Mark As Read
   socket.on("mark_as_read", (data) => {
     const targetRoom = data.room || data.roomId;
-    // Notify the room that messages have been read
     io.to(targetRoom).emit("messages_read");
-    
-    // Optional Database synchronization
-    // Message.updateMany({ room: targetRoom, status: "sent" }, { $set: { status: "read" } }).catch(err => console.log(err));
   });
 
-  // ========================================================
-  // ⌨️ FEATURE: TYPING INDICATORS EVENTS ⌨️
-  // ========================================================
+  // 4. Typing Status
   socket.on("typing", (data) => {
     const targetRoom = data.room || data.roomId;
-    // Broadcast typing status to everyone else in the room
     socket.to(targetRoom).emit("user_typing", {
       username: data.username,
       senderId: data.senderId
@@ -131,23 +146,19 @@ io.on("connection", (socket) => {
     socket.to(targetRoom).emit("user_stop_typing");
   });
 
-  // ========================================================
-  // 👑 FEATURE: SUPER ADMIN KICK LOGIC 👑
-  // ========================================================
+  // 5. Super Admin Kick
   socket.on("admin_kick_user", (data) => {
     const { targetUsername, adminName, room } = data;
     const targetRoom = room || "general";
     console.log(`🚫 Admin [${adminName}] is removing [${targetUsername}]`);
 
-    // Broadcast the kick event specifically to the active room instead of full server leak
     io.to(targetRoom).emit("user_got_kicked", {
       targetUsername: targetUsername,
       message: `Action Required: You have been removed from the room by Admin (${adminName}).`
     });
   });
-  // ========================================================
 
-  // 4. Disconnect handling
+  // 6. Disconnect Setup
   socket.on("disconnecting", () => {
     for (const room of socket.rooms) {
       if (room !== socket.id) {
@@ -159,16 +170,12 @@ io.on("connection", (socket) => {
 
   socket.on("disconnect", () => {
     console.log(`User disconnected: ${socket.id}`);
-    
     if (activeUsers[socket.id]) {
       delete activeUsers[socket.id];
     }
-
-    // Refresh active status tracking
     io.emit("update_users_status", Object.values(activeUsers));
   });
 });
-// ========================================================
 
 // 🟢 Bind to 0.0.0.0 for Render
 const PORT = process.env.PORT || 5000;
