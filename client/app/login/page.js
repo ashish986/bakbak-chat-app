@@ -7,20 +7,28 @@ import api from "../../lib/api";
 export default function Login() {
   const router = useRouter();
 
-  const [email, setEmail] = useState("");
+  // 💡 CHANGER: 'email' state ka naam badal kar 'identifier' kiya taaki Username aur Email dono chal sake
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
 
   // 🎭 Guest States for Modal
   const [showGuestModal, setShowGuestModal] = useState(false);
-  const [guestAge, setGuestAge] = useState("");     // ✅ Yeh variable sahi use hona chahiye
+  const [guestAge, setGuestAge] = useState("");     
   const [guestGender, setGuestGender] = useState("");
 
-  // 🔐 Regular User Login Handler
+  // 🔐 Regular User / Admin Login Handler
   const login = async () => {
+    if (!identifier || !password) {
+      alert("Bhai, details toh bharo pehle! 🧐");
+      return;
+    }
+
     try {
       setLoading(true);
-      const res = await api.post("/auth/login", { email, password });
+      
+      // ✅ FIXED: Backend ab 'email' nahi, 'identifier' maang raha hai (Email or Username dono ke liye)
+      const res = await api.post("/auth/login", { identifier, password });
 
       localStorage.setItem("token", res.data.token);
 
@@ -28,7 +36,8 @@ export default function Login() {
         localStorage.setItem("user", JSON.stringify(res.data.user));
       }
 
-      router.push("/dashboard");
+      // Direct entry to chat room / dashboard
+      router.push("/room"); 
     } catch (err) {
       alert(err?.response?.data?.message || "Login Failed");
     } finally {
@@ -44,8 +53,6 @@ export default function Login() {
     }
 
     const randomId = Math.floor(1000 + Math.random() * 9000); 
-    
-    // Gender ke hisab se emoji set karna dynamic profile ke liye
     const genderEmoji = guestGender === "Male" ? "👦" : guestGender === "Female" ? "👧" : "✨";
 
     const guestUser = {
@@ -59,7 +66,6 @@ export default function Login() {
     localStorage.setItem("token", `guest_mock_token_${randomId}`);
     localStorage.setItem("user", JSON.stringify(guestUser));
 
-    // Redirect to rooms list
     window.location.href = "/room";
   };
 
@@ -70,12 +76,13 @@ export default function Login() {
         <h1 className="text-4xl font-black text-center mb-2 text-white">Welcome Back 👋</h1>
         <p className="text-gray-400 text-center mb-8 text-sm">Login to continue your BakBak journey</p>
 
+        {/* 🔄 CHANGED: Type text kiya hai aur placeholder "Email or Username" */}
         <input
-          type="email"
-          placeholder="Email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          className="w-full p-4 rounded-xl bg-black/40 border border-white/10 outline-none mb-4 text-white"
+          type="text"
+          placeholder="Email or Username"
+          value={identifier}
+          onChange={(e) => setIdentifier(e.target.value)}
+          className="w-full p-4 rounded-xl bg-black/40 border border-white/10 outline-none mb-4 text-white font-semibold text-sm focus:border-purple-500 transition"
         />
 
         <input
@@ -83,9 +90,10 @@ export default function Login() {
           placeholder="Password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          className="w-full p-4 rounded-xl bg-black/40 border border-white/10 outline-none mb-6 text-white"
+          className="w-full p-4 rounded-xl bg-black/40 border border-white/10 outline-none mb-6 text-white font-semibold text-sm focus:border-purple-500 transition"
         />
 
+        {/* 👑 ADMIN / REGULAR USER BUTTON */}
         <button
           onClick={login}
           disabled={loading}
@@ -94,7 +102,7 @@ export default function Login() {
           {loading ? "Please wait..." : "Login"}
         </button>
 
-        {/* Trigger Guest Modal Popup */}
+        {/* 🎭 GUEST BUTTON (Ispe click karne par hi age/gender poochega) */}
         <button
           type="button"
           onClick={() => setShowGuestModal(true)}
@@ -122,7 +130,6 @@ export default function Login() {
 
             {/* Age Dropdown Layer */}
             <label className="text-xs font-bold text-zinc-400 block mb-1.5">Select Age</label>
-            {/* 🎒 FIXED: Changed age -> guestAge and setAge -> setGuestAge */}
             <select
               value={guestAge}
               onChange={(e) => setGuestAge(e.target.value)}
