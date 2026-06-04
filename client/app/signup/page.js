@@ -98,13 +98,21 @@ export default function Signup() {
         />
 
         {/* 🎒 NEW: Age Input Field */}
-        <input
-          type="number"
-          placeholder="Age (E.g. 21)"
-          value={age}
-          onChange={(e) => setAge(e.target.value)}
-          className="w-full p-4 mb-4 rounded-xl bg-zinc-900 border border-zinc-700 text-white outline-none focus:border-purple-500 text-sm font-semibold"
-        />
+        {/* 🎒 NEW: Age Strict 18-100 Drop-down Menu */}
+<select
+  value={age}
+  onChange={(e) => setAge(e.target.value)}
+  className="w-full p-4 mb-4 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-400 outline-none focus:border-purple-500 focus:text-white text-sm font-semibold cursor-pointer"
+>
+  <option value="" disabled className="bg-zinc-900 text-zinc-500">
+    Select Age
+  </option>
+  {Array.from({ length: 83 }, (_, i) => i + 18).map((num) => (
+    <option key={num} value={num} className="bg-zinc-900 text-white">
+      {num} Years
+    </option>
+  ))}
+</select>
 
         {/* 👦👧 NEW: Gender Dropdown Select Field */}
         <select

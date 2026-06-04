@@ -127,13 +127,21 @@ export default function Login() {
 
             {/* Age Input */}
             <label className="text-xs font-bold text-zinc-400 block mb-1.5">Enter Age</label>
-            <input
-              type="number"
-              placeholder="E.g. 21"
-              value={guestAge}
-              onChange={(e) => setGuestAge(e.target.value)}
-              className="w-full p-3 rounded-xl bg-black/40 border border-white/5 outline-none mb-4 text-white text-sm font-semibold"
-            />
+{/* 🎒 NEW: Age Strict 18-100 Drop-down Menu */}
+<select
+  value={age}
+  onChange={(e) => setAge(e.target.value)}
+  className="w-full p-4 mb-4 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-400 outline-none focus:border-purple-500 focus:text-white text-sm font-semibold cursor-pointer"
+>
+  <option value="" disabled className="bg-zinc-900 text-zinc-500">
+    Select Age
+  </option>
+  {Array.from({ length: 83 }, (_, i) => i + 18).map((num) => (
+    <option key={num} value={num} className="bg-zinc-900 text-white">
+      {num} Years
+    </option>
+  ))}
+</select>
 
             {/* Gender Selection */}
             <label className="text-xs font-bold text-zinc-400 block mb-1.5">Select Gender</label>
