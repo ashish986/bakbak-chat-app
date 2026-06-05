@@ -8,18 +8,6 @@ const socket = io("https://bakbak-backend-j1o6.onrender.com", {
   transports: ["websocket", "polling"]
 }); 
 
-const clientSideSlangs = ["motherfucker", "mother fucker", "mf", "gaali1", "gaali2"];
-const filterLocalText = (rawText) => {
-  if (!rawText) return "";
-  let clean = rawText;
-  clientSideSlangs.forEach((word) => {
-    const escapedWord = word.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
-    const regex = new RegExp(escapedWord, "gi");
-    clean = clean.replace(regex, "****");
-  });
-  return clean;
-};
-
 export default function Chat() {
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState([]);
@@ -41,14 +29,16 @@ export default function Chat() {
 
     socket.emit("join_room", { room: roomId, user: userObj });
 
-    // 📩 1. Dusron ke messages catch karo
+    // 📩 Server se aane waale filtered messages ko catch karo
     socket.off("receive_message");
     socket.on("receive_message", (data) => {
-      // 🌟 DEDUPLICATION ENFORCER: Map maping override strategy
       setMessages((prev) => {
-        const msgMap = new Map(prev.map(m => [m.id, m]));
-        msgMap.set(data.id, data); // Agar same ID aayi, toh overwrite ho jayegi, duplicate bubble NAI BANEGA!
-        return Array.from(msgMap.values());
+        // Kisi bhi tarah ka dynamic ID match check karo (chahe mongo id ho ya timestamp)
+        const currentId = data.id || data._id || data.createdAt;
+        const exists = prev.some((msg) => (msg.id || msg._id || msg.createdAt) === currentId);
+        
+        if (exists) return prev; // Agar pehle se list me hai, toh block karo
+        return [...prev, data];
       });
 
       const myId = userObj?._id || userObj?.id;
@@ -59,21 +49,8 @@ export default function Chat() {
         audio.volume = 0.4;
         audio.play().catch((err) => console.log("Audio blocked:", err));
 
-        socket.emit("mark_as_read", { room: roomId, messageId: data.id || data.createdAt });
+        socket.emit("mark_as_read", { room: roomId, messageId: data.id || data._id || data.createdAt });
       }
-    });
-
-    // 📩 2. Apne message ka confirmation status check karo
-    socket.off("message_status_ack");
-    socket.on("message_status_ack", (ack) => {
-      setMessages((prev) => {
-        const msgMap = new Map(prev.map(m => [m.id, m]));
-        if (msgMap.has(ack.id)) {
-          const original = msgMap.get(ack.id);
-          msgMap.set(ack.id, { ...original, text: ack.text, status: "sent" });
-        }
-        return Array.from(msgMap.values());
-      });
     });
 
     socket.off("messages_read");
@@ -97,7 +74,6 @@ export default function Chat() {
 
     return () => {
       socket.off("receive_message");
-      socket.off("message_status_ack");
       socket.off("messages_read");
       socket.off("user_typing");
       socket.off("user_stop_typing");
@@ -109,15 +85,13 @@ export default function Chat() {
     if (!message.trim()) return;
 
     const myId = currentUser?._id || currentUser?.id;
-    // Strict unique identification string
-    const uniqueId = `msg-${myId}-${Date.now()}`;
-    const localCleanText = filterLocalText(message.trim());
+    const timestampId = `msg-${myId}-${Date.now()}`;
 
     const messageData = {
-      id: uniqueId, 
+      id: timestampId, // Ye unique ID backend par jayegi validation ke liye
       room: roomId,
       text: message.trim(), 
-      status: "sending", 
+      status: "sent", 
       createdAt: new Date().toISOString(),
       sender: {
         _id: myId,
@@ -125,13 +99,8 @@ export default function Chat() {
       }
     };
 
-    // 🌟 Map validation level insertion for local display
-    setMessages((prev) => {
-      const msgMap = new Map(prev.map(m => [m.id, m]));
-      msgMap.set(uniqueId, { ...messageData, text: localCleanText });
-      return Array.from(msgMap.values());
-    });
-
+    // 🌟 KAHANI MEIN TWIST: Yahan hum locally screen par message add NAHI kar rahe hain!
+    // Hum sirf server ko bhej rahe hain, server hi ise filter karke sabko (including US) wapas dega.
     socket.emit("send_message", messageData);
     setMessage("");
     socket.emit("stop_typing", { room: roomId });
@@ -162,7 +131,7 @@ export default function Chat() {
         </h1>
 
         <div className="flex-1 overflow-y-auto space-y-4 mb-4 pr-2 custom-scrollbar">
-          {messages.map((msg) => {
+          {messages.map((msg, index) => {
             const myId = currentUser?._id || currentUser?.id;
             const senderId = typeof msg.sender === "object" ? (msg.sender?._id || msg.sender?.id) : msg.sender;
             const isMe = String(senderId) === String(myId);
@@ -176,9 +145,12 @@ export default function Chat() {
               }
             }
 
+            // Fallback unique key for map rendering safety
+            const messageKey = msg._id || msg.id || `fallback-key-${index}`;
+
             return (
               <div 
-                key={msg.id} 
+                key={messageKey} 
                 className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}
               >
                 {displayName && (
