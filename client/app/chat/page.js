@@ -3,6 +3,11 @@
 import { useState, useEffect, useRef } from "react";
 import io from "socket.io-client";
 
+// 🔌 GLOBAL SOCKET INITIALIZATION (Component ke baahar)
+// Taaki React StrictMode ya re-renders ki wajah se multiple duplicate connections na banein.
+const SOCKET_URL = "https://bakbak-backend-j1o6.onrender.com";
+let globalSocket = null;
+
 export default function Chat() {
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState([]);
@@ -12,11 +17,10 @@ export default function Chat() {
   const [typingUser, setTypingUser] = useState("");
   const typingTimeoutRef = useRef(null);
 
-  const socketRef = useRef(null);
-  const roomId = "general"; // Aapka jo bhi dynamic ya general room chal raha ho
+  const roomId = "general";
 
   useEffect(() => {
-    // Local storage se user load karo safely
+    // 1. LocalStorage se user safely load karo
     const userJson = localStorage.getItem("user");
     let userObj = null;
     if (userJson) {
@@ -24,62 +28,57 @@ export default function Chat() {
       setCurrentUser(userObj);
     }
 
-    // 🔌 SINGLETON CONNECTION: Double socket instances pooling se bachaega
-    if (!socketRef.current) {
-      socketRef.current = io("https://bakbak-backend-j1o6.onrender.com", {
+    // 2. Single Connection Initialize karo
+    if (!globalSocket) {
+      globalSocket = io(SOCKET_URL, {
         withCredentials: true,
         transports: ["websocket", "polling"],
-        forceNew: false
+        autoConnect: true
       });
     }
 
-    const socket = socketRef.current;
+    // Handshake room connect trigger
+    globalSocket.emit("join_room", { room: roomId, user: userObj });
 
-    // Join room pipeline trigger
-    socket.emit("join_room", { room: roomId, user: userObj });
-
-    // 🔥 HIGH-STRICT DUPLICATE DROPPING RECEIVER
+    // 📩 STANDARD RECEIVER: Jo server se aayega, use list me daalega
     const handleIncomingMessage = (data) => {
       setMessages((prev) => {
-        // Multi-level dynamic key trace checks
         const incomingId = data.id || data._id || data.createdAt;
         
-        // Agar same unique ID ka ya same exactly duplicate text-timestamp ka message array mein hai, toh use block kar do
-        const isDuplicate = prev.some((msg) => {
+        // ID check duplicate prevention (safeguard)
+        const exists = prev.some((msg) => {
           const existingId = msg.id || msg._id || msg.createdAt;
           return String(existingId) === String(incomingId);
         });
 
-        if (isDuplicate) {
-          return prev; // Kuch mat badlo, drop the duplicate packet!
-        }
+        if (exists) return prev; // Agar same ID ka message pehle se hai, toh drop kar do
         
         return [...prev, data];
       });
 
-      // Sound notifications handler
+      // Sound notification logic
       const myId = userObj?._id || userObj?.id;
       const senderId = typeof data.sender === "object" ? (data.sender?._id || data.sender?.id) : data.sender;
 
       if (String(senderId) !== String(myId)) {
         const audio = new Audio("/ping.mp3");
         audio.volume = 0.4;
-        audio.play().catch((err) => console.log("Audio alert blocked:", err));
-        socket.emit("mark_as_read", { room: roomId, messageId: data.id || data._id || data.createdAt });
+        audio.play().catch((err) => console.log("Sound alert deferred:", err));
+        globalSocket.emit("mark_as_read", { room: roomId, messageId: data.id || data._id || data.createdAt });
       }
     };
 
-    // 🌟 SUPER AGGRESIVE FLUSH: Naya listener lagane se pehle purane saare listeners ko destroy karo!
-    socket.off("receive_message");
-    socket.on("receive_message", handleIncomingMessage);
+    // 🌟 LISTENERS FLUSH: Lagane se pehle purane saare listeners completely uda do
+    globalSocket.removeAllListeners("receive_message");
+    globalSocket.on("receive_message", handleIncomingMessage);
 
-    socket.off("messages_read");
-    socket.on("messages_read", () => {
+    globalSocket.removeAllListeners("messages_read");
+    globalSocket.on("messages_read", () => {
       setMessages((prev) => prev.map((msg) => ({ ...msg, status: "read" })));
     });
 
-    socket.off("user_typing");
-    socket.on("user_typing", (data) => {
+    globalSocket.removeAllListeners("user_typing");
+    globalSocket.on("user_typing", (data) => {
       const myId = userObj?._id || userObj?.id;
       if (String(data.senderId) !== String(myId)) {
         setIsTyping(true);
@@ -87,27 +86,25 @@ export default function Chat() {
       }
     });
 
-    socket.off("user_stop_typing");
-    socket.on("user_stop_typing", () => {
+    globalSocket.removeAllListeners("user_stop_typing");
+    globalSocket.on("user_stop_typing", () => {
       setIsTyping(false);
     });
 
-    // Component unmount lifecycle par clean up call
     return () => {
-      socket.off("receive_message", handleIncomingMessage);
-      socket.off("messages_read");
-      socket.off("user_typing");
-      socket.off("user_stop_typing");
+      if (globalSocket) {
+        globalSocket.off("receive_message", handleIncomingMessage);
+      }
     };
   }, []);
 
-  // 🚀 BULLETPROOF SENDER ENGINE
+  // 🚀 SEND MESSAGE METHOD
   const sendMessage = (e) => {
-    if (e && e.preventDefault) e.preventDefault(); // Default page behavior submission reload roko
+    if (e && e.preventDefault) e.preventDefault(); // Stop raw form submission browser refresh
     if (!message.trim()) return;
 
     const myId = currentUser?._id || currentUser?.id;
-    // Strong unique hash identity tag
+    // Standard unique unique identity string creation
     const uniqueMsgId = `msg-${myId}-${Date.now()}-${Math.floor(Math.random() * 99999)}`;
 
     const messageData = {
@@ -122,22 +119,22 @@ export default function Chat() {
       }
     };
 
-    // 🌟 DIRECT EMIT: Frontend array pe locally kuch push nahi hoga, strictly wait for backend return.
-    if (socketRef.current) {
-      socketRef.current.emit("send_message", messageData);
+    // Server pipeline ko directly emit karo (No local array pushing!)
+    if (globalSocket && globalSocket.connected) {
+      globalSocket.emit("send_message", messageData);
     }
     
     setMessage("");
-    if (socketRef.current) {
-      socketRef.current.emit("stop_typing", { room: roomId });
+    if (globalSocket) {
+      globalSocket.emit("stop_typing", { room: roomId });
     }
   };
 
   const handleInputChange = (e) => {
     setMessage(e.target.value);
 
-    if (socketRef.current) {
-      socketRef.current.emit("typing", { 
+    if (globalSocket) {
+      globalSocket.emit("typing", { 
         room: roomId, 
         username: currentUser?.username || "Someone",
         senderId: currentUser?._id || currentUser?.id 
@@ -147,8 +144,8 @@ export default function Chat() {
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
     
     typingTimeoutRef.current = setTimeout(() => {
-      if (socketRef.current) {
-        socketRef.current.emit("stop_typing", { room: roomId });
+      if (globalSocket) {
+        globalSocket.emit("stop_typing", { room: roomId });
       }
     }, 2000);
   };
@@ -158,10 +155,10 @@ export default function Chat() {
       <div className="max-w-2xl mx-auto flex flex-col h-[85vh]">
         
         <h1 className="text-4xl font-black mb-6 bg-gradient-to-r from-purple-400 to-orange-400 bg-clip-text text-transparent">
-          BakBak Room 💬
+          BakBak Room 💬 (Normal Plain Mode)
         </h1>
 
-        {/* Chats Interface Container Frame */}
+        {/* Chat Messages Render List Container Frame */}
         <div className="flex-1 overflow-y-auto space-y-4 mb-4 pr-2 custom-scrollbar">
           {messages.map((msg, index) => {
             const myId = currentUser?._id || currentUser?.id;
@@ -177,13 +174,10 @@ export default function Chat() {
               }
             }
 
-            const renderKey = msg.id || msg._id || `msg-key-${index}`;
+            const uniqueKey = msg.id || msg._id || `idx-fallback-${index}`;
 
             return (
-              <div 
-                key={renderKey} 
-                className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}
-              >
+              <div key={uniqueKey} className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}>
                 {displayName && (
                   <span className="text-xs text-zinc-500 mb-1 px-1 font-semibold">
                     {displayName}
@@ -224,18 +218,18 @@ export default function Chat() {
           )}
         </div>
 
-        {/* Pure HTML Form Element Binding */}
+        {/* Input Text Form Wrapping layout */}
         <form onSubmit={sendMessage} className="flex gap-4 bg-white/5 p-2 rounded-2xl border border-white/10 backdrop-blur-xl">
           <input
             value={message}
             onChange={handleInputChange}
-            placeholder="Type your bakbak here..."
-            className="flex-1 p-4 rounded-xl bg-black/40 border border-white/5 outline-none focus:border-purple-500 text-white placeholder-zinc-500 transition-all"
+            placeholder="Type normal message..."
+            className="flex-1 p-4 rounded-xl bg-black/40 border border-white/5 outline-none focus:border-purple-500 text-white transition-all"
           />
 
           <button
             type="submit"
-            className="px-6 rounded-xl bg-gradient-to-r from-purple-600 to-orange-500 font-bold hover:scale-[1.02] active:scale-95 transition-all text-white shadow-md"
+            className="px-6 rounded-xl bg-gradient-to-r from-purple-600 to-orange-500 font-bold hover:scale-[1.02] text-white shadow-md"
           >
             Send
           </button>

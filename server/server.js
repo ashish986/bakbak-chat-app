@@ -12,15 +12,6 @@ const Message = require("./models/Message");
 const app = express();
 const server = http.createServer(app);
 
-// 🔥 STRICT PROFANITY FILTER LIST
-const blacklistedSlangs = [
-  "motherfucker", 
-  "mother fucker",
-  "mf", 
-  "gaali1", 
-  "gaali2"
-];
-
 // 🟢 Allowed Origins
 const allowedOrigins = [
   "https://bakbakchat.vercel.app",
@@ -102,27 +93,19 @@ io.on("connection", (socket) => {
   });
 
   // ========================================================
-  // ⚡ 2. CLEAN & FIXED SEND MESSAGE ENGINE ⚡
+  // ⚡ 2. SIMPLE & CLEAN SEND MESSAGE ENGINE (NO FILTERS) ⚡
   // ========================================================
   socket.on("send_message", (data) => {
     const targetRoom = data.room || data.roomId;
-    let cleanText = data.text;
-
-    // Strict Profanity Filter Loop
-    if (cleanText && typeof cleanText === "string") {
-      blacklistedSlangs.forEach((word) => {
-        const escapedWord = word.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
-        const regex = new RegExp(escapedWord, "gi");
-        cleanText = cleanText.replace(regex, "****");
-      });
-    }
-
+    
+    // Koi badword list nahi, koi filter nahi, ekdum direct raw pass
     const finalData = {
-      ...data,
-      text: cleanText
+      ...data
     };
 
-    // 🌟 PURE ROOM BROADCAST: Poore room ko filtered text ek sath bhejdo (No duplicate hooks)
+    console.log(`💬 Broadcast message to room [${targetRoom}]:`, data.text);
+
+    // Poore room ko exact message ek sath bhejdo
     io.to(targetRoom).emit("receive_message", finalData);
   });
 
