@@ -101,33 +101,33 @@ io.on("connection", (socket) => {
     io.to(roomId).emit("update_online_count", clientCount);
     io.emit("update_users_status", Object.values(activeUsers));
 
-    // 🕒 📑 DATABASE ENGINE: Load Past 50 Messages on Join
+    // 🕒 📑 DATABASE ENGINE: Load Past 50 Messages on Join (Fixed Schema Key: room)
     try {
-      const oldMessages = await Message.find({ roomId: roomId })
-                                       .sort({ createdAt: 1 })
+      // Aapke schema ke mutabik hum '{ room: roomId }' dhoondhenge
+      const oldMessages = await Message.find({ room: String(roomId) })
+                                       .sort({ createdAt: 1 }) // timestamps waala field use hoga
                                        .limit(50);
       
-      // Database format ko Frontend UI format se map karna safely
       const historyData = oldMessages.map(m => ({
         id: m._id.toString(),
-        room: m.roomId,
-        sender: m.sender,
+        room: m.room, // Schema validation synced
+        sender: m.sender || "Guest",
         text: m.text,
         isWhisper: false,
         whisperTo: null,
         time: new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       }));
       
-      // Sirf usi user ko history bhejenge jisne abhi join/refresh kiya hai
+      // Request karne waale browser ko data bhej do
       socket.emit("chat_history", historyData);
-      console.log(`📜 Sent history of ${historyData.length} messages to user: ${socket.id}`);
+      console.log(`📜 DB Connect Success: Sent ${historyData.length} messages history to user: ${socket.id}`);
     } catch (err) {
-      console.error("❌ MongoDB history fetch directly failed:", err.message);
+      console.error("❌ MongoDB history fetch failed:", err.message);
     }
   });
 
   // ========================================================
-  // ⚡ 2. SECURE SEND MESSAGE ENGINE (WITH DB STORAGE, FILTER & WHISPER) ⚡
+  // ⚡ 2. SECURE SEND MESSAGE ENGINE (SCHEMA MAPPED FIXED) ⚡
   // ========================================================
   socket.on("send_message", async (data) => {
     const targetRoom = data.room || data.roomId;
@@ -142,22 +142,21 @@ io.on("connection", (socket) => {
       });
     }
 
-    // Filtered data object structure build karo
     const finalData = {
       ...data,
       text: cleanText
     };
 
-    // 💾 B. SAVE TO MONGOOSE (Sirf public messages database mein jayenge, private whispers nahi)
+    // 💾 B. SAVE TO MONGOOSE (Aapke schema keys 'room', 'sender', 'text' ke sath strictly fix kiya)
     if (!data.isWhisper) {
       try {
-        await Message.create({
-          roomId: targetRoom,
-          sender: data.sender, 
-          text: cleanText,
-          createdAt: new Date()
+        const savedMsg = await Message.create({
+          room: String(targetRoom), // Schema mein 'room' field hai
+          sender: String(data.sender), // Pure string username validation
+          text: String(cleanText)
+          // Schema mein timestamps: true hai toh createdAt manually likhne ki zaroorat nahi hai!
         });
-        console.log("💾 Message saved inside MongoDB successfully!");
+        console.log("💾 MongoDB Save Confirmed! Generated ID:", savedMsg._id);
       } catch (err) {
         console.error("❌ Mongoose create tracking error:", err.message);
       }
@@ -171,15 +170,13 @@ io.on("connection", (socket) => {
         (u) => u.username === data.whisperTo
       );
 
-      // Sender ko filtered copy instantly pass karo
       socket.emit("receive_message", finalData);
 
-      // Target user online hai toh usey copy pass karo
       if (targetUserSession && targetUserSession.socketId) {
         io.to(targetUserSession.socketId).emit("receive_message", finalData);
       }
     } else {
-      // D. Normal Public Broadcast (Sabko instantly milega, including the sender)
+      // D. Normal Public Broadcast
       console.log(`💬 Broadcast message to room [${targetRoom}]:`, cleanText);
       io.to(targetRoom).emit("receive_message", finalData);
     }
