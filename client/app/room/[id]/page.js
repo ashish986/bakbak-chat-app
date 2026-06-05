@@ -54,6 +54,15 @@ export default function ChatRoom() {
     // Sync dynamic active room connection handshake
     globalSocket.emit("join_room", { room: roomId, user: currentUser });
 
+    // 📩 🌟 NEW: DATABASE HISTORY LISTENER (Refresh Bug Fix)
+    globalSocket.removeAllListeners("chat_history");
+    globalSocket.on("chat_history", (history) => {
+      console.log("📜 DB se aayi hui history:", history);
+      if (history && history.length > 0) {
+        setMessages(history);
+      }
+    });
+
     // 📩 SINGLE IMMUTABLE RECEIVER FUNCTION
     const handleIncomingMessage = (data) => {
       // Receiver block system check
@@ -70,7 +79,16 @@ export default function ChatRoom() {
           return String(existingId) === String(incomingId);
         });
 
-        if (exists) return prev; // Avoid push to local array if duplicate
+        if (exists) {
+          // Agar humne optimistic locally add kiya tha, toh server copy se update kar do (taaki profanity badwords transform ho saken)
+          return prev.map((msg) => {
+            const existingId = msg.id || `${msg.sender}-${msg.time}-${msg.text}`;
+            if (String(existingId) === String(incomingId)) {
+              return { ...msg, text: data.text }; 
+            }
+            return msg;
+          });
+        }
         return [...prev, data];
       });
     };
@@ -145,7 +163,10 @@ export default function ChatRoom() {
       }
     }
 
-    // 🌟 STRICT EMIT ONLY: (Yahan local push array code strictly delete kar diya hai!)
+    // 🌟 LOCAL OPTIMISTIC UPDATE: Message bhejte hi bina delay ke screen par add karo!
+    setMessages((prev) => [...prev, msgData]);
+
+    // 🔌 EMIT TRANSMISSION
     if (globalSocket && globalSocket.connected) {
       globalSocket.emit("send_message", msgData);
     }
@@ -172,7 +193,7 @@ export default function ChatRoom() {
         <div className="mb-4 p-4 rounded-xl bg-white/[0.02] border border-white/5 flex justify-between items-center backdrop-blur-md">
           <div>
             <h1 className="text-xl font-black text-purple-400 uppercase">#{roomId} Room</h1>
-            <p className="text-[11px] text-zinc-500 font-semibold mt-0.5">💡 Click user to tag/whisper | Use block option to instantly stop private mentions!</p>
+            <p className="text-[11px] text-zinc-500 font-semibold mt-0.5">💡 Chat History Mode Syncing Active | Safe Cloud Database Storage Loaded ✅</p>
           </div>
           <button onClick={() => window.location.href = "/room"} className="text-xs bg-zinc-800 text-zinc-300 font-bold px-3 py-1.5 rounded-lg transition hover:bg-zinc-700">
             ← Lobby
