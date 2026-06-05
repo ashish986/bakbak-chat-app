@@ -107,16 +107,26 @@ io.on("connection", (socket) => {
                                        .sort({ createdAt: 1 }) 
                                        .limit(50);
       
-      const historyData = oldMessages.map(m => ({
-        id: m._id.toString(),
-        room: m.room, 
-        sender: m.sender || "Guest",
-        text: m.text,
-        isWhisper: false,
-        whisperTo: null,
-        isSticker: m.text.includes("[") && m.text.includes("]"), // Purani history ke stickers pehchanne ke liye safely map kiya
-        time: new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      }));
+      const historyData = oldMessages.map(m => {
+        // Safe detection for stickers, images and voice notes in history
+        const textStr = m.text || "";
+        const isStickerCheck = textStr.includes("[") && textStr.includes("]");
+        const isAudioCheck = textStr.startsWith("data:audio");
+        const isImageCheck = textStr.startsWith("http") && !!textStr.match(/\.(jpeg|jpg|gif|png|webp)/i);
+
+        return {
+          id: m._id.toString(),
+          room: m.room, 
+          sender: m.sender || "Guest",
+          text: textStr,
+          isWhisper: false,
+          whisperTo: null,
+          isSticker: isStickerCheck,
+          isAudio: isAudioCheck,
+          isImage: isImageCheck,
+          time: new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        };
+      });
       
       socket.emit("chat_history", historyData);
       console.log(`📜 DB Connect Success: Sent ${historyData.length} messages history to user: ${socket.id}`);
@@ -126,7 +136,7 @@ io.on("connection", (socket) => {
   });
 
   // ========================================================
-  // ⚡ 2. SECURE SEND MESSAGE ENGINE (WITH GUEST RESTRICTION GATES) ⚡
+  // ⚡ 2. SECURE SEND MESSAGE ENGINE (AUDIO & MEDIA EXTENSION) ⚡
   // ========================================================
   socket.on("send_message", async (data) => {
     const targetRoom = data.room || data.roomId;
@@ -134,14 +144,14 @@ io.on("connection", (socket) => {
     const senderName = String(data.sender || "Guest");
 
     // 🔒 BACKEND GUEST GUARD
-    // Agar koi guest user direct console script se sticker bhejne ki koshish karega, toh yahi drop ho jayega
-    if (data.isSticker && senderName.toLowerCase().startsWith("guest")) {
-      console.log(`🚫 SECURITY GUARD: Guest [${senderName}] tried to bypass and send a sticker. BLOCKED!`);
+    // Agar koi guest user direct console window se sticker, audio ya image bhejne ki koshish karega, toh yahi block ho jayega
+    if ((data.isSticker || data.isImage || data.isAudio) && senderName.toLowerCase().startsWith("guest")) {
+      console.log(`🚫 SECURITY GUARD: Guest [${senderName}] tried to bypass and send media. BLOCKED!`);
       return; 
     }
 
-    // A. Profanity Filter Execution
-    if (cleanText && typeof cleanText === "string") {
+    // A. Profanity Filter Execution (Sirf normal text par chalega, heavy Base64 strings ko touch nahi karega)
+    if (cleanText && typeof cleanText === "string" && !data.isAudio && !cleanText.startsWith("data:audio")) {
       blacklistedSlangs.forEach((word) => {
         const escapedWord = word.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
         const regex = new RegExp(escapedWord, "gi");
@@ -149,11 +159,13 @@ io.on("connection", (socket) => {
       });
     }
 
-    // Dynamic text-sticker variables ko structurally preserve kiya
+    // Saare parameters payload ke sath merge kiye taaki frontend seamlessly read kare
     const finalData = {
       ...data,
       text: cleanText,
-      isSticker: data.isSticker || false
+      isSticker: data.isSticker || false,
+      isImage: data.isImage || false,
+      isAudio: data.isAudio || false
     };
 
     // 💾 B. SAVE TO MONGOOSE
@@ -172,7 +184,7 @@ io.on("connection", (socket) => {
 
     // C. Check if it's a Whisper (Private Message)
     if (data.isWhisper && data.whisperTo) {
-      console.log(`🔒 Whisper from [${senderName}] to [${data.whisperTo}]:`, cleanText);
+      console.log(`🔒 Whisper from [${senderName}] to [${data.whisperTo}]`);
 
       const targetUserSession = Object.values(activeUsers).find(
         (u) => u.username === data.whisperTo
@@ -184,8 +196,8 @@ io.on("connection", (socket) => {
         io.to(targetUserSession.socketId).emit("receive_message", finalData);
       }
     } else {
-      // D. Normal Public Broadcast
-      console.log(`💬 Broadcast message to room [${targetRoom}]:`, cleanText);
+      // D. Normal Public Broadcast (Room ke baki sabhi verified log audio/stickers sun/dekh payenge)
+      console.log(`💬 Broadcast message/media to room [${targetRoom}] from [${senderName}]`);
       io.to(targetRoom).emit("receive_message", finalData);
     }
   });

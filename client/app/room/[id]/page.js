@@ -8,7 +8,6 @@ import Navbar from "../../../components/Navbar";
 const BACKEND_URL = "https://bakbak-backend-j1o6.onrender.com";
 let globalSocket = null;
 
-// 🎨 THEME PRESETS DATABASE
 const THEMES = {
   midnight: {
     bg: "bg-[#0b0b0f]",
@@ -53,15 +52,19 @@ const TEXT_STICKERS = [
 export default function ChatRoom() {
   const { id: roomId } = useParams();
   const [user, setUser] = useState(null);
-  const [isRegistered, setIsRegistered] = useState(false); // 🔒 TRACKING REGISTERED USER STATUS
+  const [isRegistered, setIsRegistered] = useState(false); 
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [usersList, setUsersList] = useState([]); 
-  const [blockedUsers, setBlockedUsers] = useState([]); 
   const [currentTheme, setCurrentTheme] = useState("midnight");
-  const [showStickers, setShowStickers] = useState(false);
-  const messagesEndRef = useRef(null);
+  const [showStickers, setShowStickers] = useState(false); // Controlled Slider State
+  const [showAttachInput, setShowAttachInput] = useState(false);
+  const [attachUrl, setAttachUrl] = useState("");
+  const [isRecording, setIsRecording] = useState(false);
 
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const messagesEndRef = useRef(null);
   const theme = THEMES[currentTheme] || THEMES.midnight;
 
   const scrollToBottom = () => {
@@ -74,7 +77,7 @@ export default function ChatRoom() {
 
   useEffect(() => {
     const savedUser = localStorage.getItem("user");
-    const token = localStorage.getItem("token"); // Token validation verify karne ke liye
+    const token = localStorage.getItem("token");
 
     if (!savedUser) {
       window.location.href = "/";
@@ -83,23 +86,15 @@ export default function ChatRoom() {
     const currentUser = JSON.parse(savedUser);
     setUser(currentUser);
 
-    // 🔒 CHECKS: Agar user login/register karke aaya hoga toh uske paas token hoga aur username guest se shuru nahi hoga
     if (token && !currentUser.username.toLowerCase().startsWith("guest")) {
       setIsRegistered(true);
-      
-      // Khali registered users ke liye hi saved theme pull karo
       const savedTheme = localStorage.getItem(`theme_${roomId}`);
       if (savedTheme && THEMES[savedTheme]) {
         setCurrentTheme(savedTheme);
       }
     } else {
       setIsRegistered(false);
-      setCurrentTheme("midnight"); // Guests strictly midnight theme par rahenge
-    }
-
-    const savedBlocks = localStorage.getItem(`blocks_${currentUser.username}`);
-    if (savedBlocks) {
-      setBlockedUsers(JSON.parse(savedBlocks));
+      setCurrentTheme("midnight");
     }
 
     if (!globalSocket) {
@@ -120,25 +115,10 @@ export default function ChatRoom() {
     });
 
     const handleIncomingMessage = (data) => {
-      const activeBlocks = JSON.parse(localStorage.getItem(`blocks_${currentUser.username}`) || "[]");
-      if (activeBlocks.includes(data.sender)) return;
-
       setMessages((prev) => {
         const incomingId = data.id || `${data.sender}-${data.time}-${data.text}`;
-        const exists = prev.some((msg) => {
-          const existingId = msg.id || `${msg.sender}-${msg.time}-${msg.text}`;
-          return String(existingId) === String(incomingId);
-        });
-
-        if (exists) {
-          return prev.map((msg) => {
-            const existingId = msg.id || `${msg.sender}-${msg.time}-${msg.text}`;
-            if (String(existingId) === String(incomingId)) {
-              return { ...msg, text: data.text }; 
-            }
-            return msg;
-          });
-        }
+        const exists = prev.some((msg) => (msg.id || `${msg.sender}-${msg.time}-${msg.text}`) === incomingId);
+        if (exists) return prev;
         return [...prev, data];
       });
     };
@@ -150,25 +130,15 @@ export default function ChatRoom() {
     globalSocket.on("update_users_status", (updatedUsers) => {
       setUsersList(updatedUsers);
     });
-
-    return () => {
-      if (globalSocket) {
-        globalSocket.off("receive_message", handleIncomingMessage);
-      }
-    };
   }, [roomId]);
 
-  // 🎨 CONTROL RESTRICTION: Theme changer lock for guests
   const changeTheme = (themeKey) => {
-    if (!isRegistered) {
-      alert("🚨 Premium Feature: Bhai, custom themes badalne ke liye pehle account Register ya Login karo! 😊");
-      return;
-    }
+    if (!isRegistered) return;
     setCurrentTheme(themeKey);
     localStorage.setItem(`theme_${roomId}`, themeKey);
   };
 
-  const transmitMessage = (textToSend, isStickerFlag = false) => {
+  const transmitMessage = (textToSend, extraProps = {}) => {
     if (!user) return;
     const uniqueHashId = `msg-${user.username}-${Date.now()}-${Math.floor(Math.random() * 9999)}`;
 
@@ -179,8 +149,11 @@ export default function ChatRoom() {
       text: textToSend,
       isWhisper: false,
       whisperTo: null,
-      isSticker: isStickerFlag,
+      isSticker: false,
+      isImage: false,
+      isAudio: false,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      ...extraProps
     };
 
     setMessages((prev) => [...prev, msgData]);
@@ -192,45 +165,76 @@ export default function ChatRoom() {
   const sendMessageForm = (e) => {
     e.preventDefault();
     if (!input.trim()) return;
-    transmitMessage(input.trim(), false);
+    transmitMessage(input.trim(), { isSticker: false });
     setInput("");
   };
 
-  // 🎭 CONTROL RESTRICTION: Stickers lock for guests
   const sendSticker = (stickerText) => {
-    if (!isRegistered) {
-      alert("🔒 Restricted: Stickers bhejna sirf registered users ke liye allowed hai!");
-      return;
-    }
-    transmitMessage(stickerText, true);
-    setShowStickers(false);
+    transmitMessage(stickerText, { isSticker: true });
+    setShowStickers(false); // Send hone par drawer hide ho jaye
   };
 
-  // 🎭 CONTROL RESTRICTION: Emojis block for guests
   const appendEmoji = (emoji) => {
-    if (!isRegistered) {
-      alert("🔒 Restricted: Quick Emoji shortcut pane ke liye please register karein!");
-      return;
-    }
     setInput((prev) => prev + emoji);
+  };
+
+  const handleSendImageLink = (e) => {
+    e.preventDefault();
+    if (!attachUrl.trim()) return;
+    transmitMessage(attachUrl.trim(), { isImage: true });
+    setAttachUrl("");
+    setShowAttachInput(false);
+  };
+
+  const startRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaRecorderRef.current = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+
+      mediaRecorderRef.current.ondataavailable = (event) => {
+        if (event.data.size > 0) audioChunksRef.current.push(event.data);
+      };
+
+      mediaRecorderRef.current.onstop = () => {
+        const audioBlob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+        const reader = new FileReader();
+        reader.readAsDataURL(audioBlob);
+        reader.onloadend = () => {
+          transmitMessage(reader.result, { isAudio: true });
+        };
+        stream.getTracks().forEach(track => track.stop());
+      };
+
+      mediaRecorderRef.current.start();
+      setIsRecording(true);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const stopRecording = () => {
+    if (mediaRecorderRef.current && isRecording) {
+      mediaRecorderRef.current.stop();
+      setIsRecording(false);
+    }
   };
 
   return (
     <>
       <Navbar />
-      <div className={`min-h-screen ${theme.bg} text-white pt-24 px-4 pb-4 flex flex-col max-w-7xl mx-auto transition-all duration-500`}>
+      <div className={`min-h-screen ${theme.bg} text-white pt-24 px-4 pb-4 flex flex-col max-w-7xl mx-auto transition-all duration-500 overflow-hidden`}>
         
         {/* Room Header */}
         <div className="mb-4 p-4 rounded-xl bg-white/[0.02] border border-white/5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 backdrop-blur-md">
           <div>
             <h1 className="text-xl font-black text-purple-400 uppercase">#{roomId} Room</h1>
             <p className="text-[11px] text-zinc-500 font-semibold mt-0.5">
-              {isRegistered ? "🌟 Premium Mode Active (Registered User) ✅" : "👤 Guest Account Mode (Features Restricted) 🔒"}
+              {isRegistered ? "🌟 Premium Vibe Active ✅" : "👤 Guest Mode Locked 🔒"}
             </p>
           </div>
           
-          {/* Theme Selector Pill Bar (Blur layout visually to create curiosity for guests) */}
-          <div className={`flex items-center gap-1.5 bg-black/40 p-1 rounded-xl border border-white/5 ${!isRegistered && "opacity-60 cursor-not-allowed"}`}>
+          <div className={`flex items-center gap-1.5 bg-black/40 p-1 rounded-xl border border-white/5 ${!isRegistered && "opacity-30 pointer-events-none"}`}>
             {Object.keys(THEMES).map((key) => (
               <button
                 key={key}
@@ -246,12 +250,12 @@ export default function ChatRoom() {
         </div>
 
         {/* Chat Layout Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 flex-1 h-[70vh]">
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 flex-1 h-[70vh] relative">
           
           {/* Main Chat Feed Box */}
           <div className={`lg:col-span-3 ${theme.chatBg} border border-white/5 rounded-2xl flex flex-col justify-between overflow-hidden relative backdrop-blur-sm`}>
             
-            {/* Messages Area */}
+            {/* Messages Feed Area */}
             <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
               {messages.map((msg, index) => {
                 const isMe = msg.sender === user?.username;
@@ -259,21 +263,21 @@ export default function ChatRoom() {
 
                 return (
                   <div key={msgKey} className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}>
-                    <span className="text-[10px] text-zinc-500 font-bold mb-0.5 px-1">
-                      {msg.sender} {isMe && "(You)"}
-                    </span>
+                    <span className="text-[10px] text-zinc-500 font-bold mb-0.5 px-1">{msg.sender}</span>
 
                     {msg.isSticker ? (
-                      <div className="p-2 text-2xl font-black select-none">
-                        {msg.text}
-                        <span className="block text-[8px] text-zinc-600 font-normal mt-0.5 text-center">{msg.time}</span>
+                      <div className="p-2 text-2xl font-black select-none animate-pulse">{msg.text}</div>
+                    ) : msg.isImage || msg.text.startsWith("http") && (msg.text.match(/\.(jpeg|jpg|gif|png|webp)/i)) ? (
+                      <div className="p-1 rounded-xl bg-zinc-900 border border-white/10 max-w-sm overflow-hidden shadow-xl">
+                        <img src={msg.text} alt="Attachment" className="w-full max-h-60 object-cover rounded-lg" />
+                      </div>
+                    ) : msg.isAudio || msg.text.startsWith("data:audio") ? (
+                      <div className="p-2 rounded-2xl bg-zinc-900/90 border border-purple-500/20 max-w-xs flex flex-col shadow-md">
+                        <audio src={msg.text} controls className="h-8 max-w-[240px] custom-audio-player" />
                       </div>
                     ) : (
-                      <div className={`p-3 rounded-2xl max-w-md break-words text-xs font-semibold shadow-md ${
-                        isMe ? theme.myBubble : theme.otherBubble
-                      }`}>
+                      <div className={`p-3 rounded-2xl max-w-md break-words text-xs font-semibold shadow-md ${isMe ? theme.myBubble : theme.otherBubble}`}>
                         {msg.text}
-                        <span className="block text-[8px] opacity-50 mt-1 text-right">{msg.time}</span>
                       </div>
                     )}
                   </div>
@@ -282,85 +286,78 @@ export default function ChatRoom() {
               <div ref={messagesEndRef} />
             </div>
 
-            {/* Sticker Drawer Box */}
-            {showStickers && (
-              <div className="absolute bottom-32 left-4 right-4 p-4 bg-zinc-950/95 border border-white/10 rounded-xl grid grid-cols-2 sm:grid-cols-3 gap-2 shadow-2xl z-50 animate-fade-in">
-                <div className="col-span-full flex justify-between items-center mb-2">
-                  <span className="text-[11px] font-black uppercase text-zinc-400">🔥 Premium Stickers Menu</span>
-                  <button onClick={() => setShowStickers(false)} className="text-xs text-red-400 font-bold">Close ✖</button>
-                </div>
+            {/* 💥 PREMIUM SLIDING DRAWER BOX (BINA ANY DIALOG/ALERT BOX POPUP) */}
+            <div className={`absolute bottom-[115px] left-0 right-0 h-28 bg-zinc-950/95 border-y border-white/10 backdrop-blur-md p-3 flex flex-col justify-center gap-2 transform transition-transform duration-300 ease-in-out z-40 ${
+              showStickers ? "translate-y-0 opacity-100" : "translate-y-full opacity-0 pointer-events-none"
+            }`}>
+              <span className="text-[10px] font-black uppercase text-purple-400 tracking-wider">⚡ Premium Text Stickers Drawer</span>
+              <div className="flex gap-2 overflow-x-auto custom-scrollbar py-1">
                 {TEXT_STICKERS.map((st, i) => (
-                  <button
-                    key={i}
-                    onClick={() => sendSticker(st.text)}
-                    className="p-3 rounded-lg bg-white/5 border border-white/5 text-left text-xs font-bold hover:bg-purple-600/20 hover:border-purple-500/50 flex items-center gap-2 transition"
+                  <button 
+                    key={i} 
+                    onClick={() => sendSticker(st.text)} 
+                    className="px-3 py-2 rounded-xl bg-white/5 border border-white/5 text-xs font-bold hover:bg-purple-600/30 hover:border-purple-500/50 flex items-center gap-1.5 transition shrink-0"
                   >
                     <span>{st.icon}</span>
-                    <span className="text-zinc-300">{st.label}</span>
+                    <span className="text-zinc-300 text-[11px]">{st.label}</span>
                   </button>
                 ))}
               </div>
+            </div>
+
+            {/* Attachment Input Field Overlay */}
+            {showAttachInput && (
+              <form onSubmit={handleSendImageLink} className="absolute bottom-16 left-4 right-4 p-3 bg-zinc-950 border border-white/10 rounded-xl flex gap-2 shadow-2xl z-50">
+                <input type="url" value={attachUrl} onChange={(e) => setAttachUrl(e.target.value)} placeholder="Paste direct Image URL link..." className="flex-1 bg-white/5 border border-white/5 rounded-lg px-3 py-2 text-xs outline-none text-zinc-200" />
+                <button type="submit" className="px-4 py-2 bg-purple-600 rounded-lg text-xs font-black">Attach 🔗</button>
+              </form>
             )}
 
             {/* Footer Toolbar */}
             <div className="px-3 py-1.5 bg-black/20 border-t border-white/5 flex items-center justify-between gap-2">
-              <div className="flex gap-1 overflow-x-auto custom-scrollbar">
+              <div className="flex gap-1 overflow-x-auto custom-scrollbar items-center">
+                {isRegistered && (
+                  <button type="button" onClick={() => setShowAttachInput(!showAttachInput)} className="text-xs bg-zinc-900 border border-white/5 p-2 rounded-lg hover:text-purple-400 transition">🔗</button>
+                )}
                 {QUICK_EMOJIS.map((em) => (
-                  <button
-                    key={em}
-                    onClick={() => {
-                      if (!isRegistered) {
-                        alert("🔒 Feature Locked: Emojis panel registered users ke liye hai!");
-                        return;
-                      }
-                      appendEmoji(em);
-                    }}
-                    className="text-sm p-1.5 rounded-lg hover:bg-white/5 active:scale-90 transition select-none"
-                  >
-                    {em}
-                  </button>
+                  <button key={em} onClick={() => isRegistered && appendEmoji(em)} className={`text-sm p-1.5 rounded-lg hover:bg-white/5 transition ${!isRegistered && "opacity-20 pointer-events-none"}`}>{em}</button>
                 ))}
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!isRegistered) {
-                    alert("🚨 Stickers use karne ke liye please registered account se login karein!");
-                    return;
-                  }
-                  setShowStickers(!showStickers);
-                }}
-                className="text-[10px] bg-purple-600/20 text-purple-400 border border-purple-500/30 font-black px-2.5 py-1 rounded-lg hover:bg-purple-600 hover:text-white transition"
-              >
-                🎭 STICKERS {!isRegistered && "🔒"}
-              </button>
+
+              <div className="flex items-center gap-2">
+                {isRegistered && (
+                  <button type="button" onMouseDown={startRecording} onMouseUp={stopRecording} onTouchStart={startRecording} onTouchEnd={stopRecording} className={`text-xs font-bold px-3 py-2 rounded-lg border transition select-none ${isRecording ? "bg-red-600 border-red-500" : "bg-zinc-900 border-white/5 hover:text-purple-400"}`}>
+                    {isRecording ? "🔴 SLIDING..." : "🎙️ MIC"}
+                  </button>
+                )}
+
+                {/* Dynamic Sticker Slide Toggle Button */}
+                <button
+                  type="button"
+                  onClick={() => isRegistered && setShowStickers(!showStickers)}
+                  className={`text-[10px] font-black px-2.5 py-2 rounded-lg border transition-all ${
+                    !isRegistered ? "opacity-20 pointer-events-none" : "bg-purple-600/20 text-purple-400 border-purple-500/30 hover:bg-purple-600 hover:text-white"
+                  }`}
+                >
+                  🎭 STICKERS
+                </button>
+              </div>
             </div>
 
-            {/* Input Form Box */}
-            <form onSubmit={sendMessageForm} className="p-3 bg-zinc-950/40 border-t border-white/5 flex gap-2">
-              <input 
-                type="text" 
-                value={input} 
-                onChange={(e) => setInput(e.target.value)} 
-                placeholder={isRegistered ? "Type message here..." : "Type here... (Sign up to unlock custom themes & stickers!)"} 
-                className="flex-1 bg-white/[0.03] border border-white/5 rounded-xl px-4 py-3 text-xs font-semibold outline-none text-zinc-200 focus:border-purple-500/40" 
-              />
-              <button type="submit" className="px-5 py-3 bg-gradient-to-r from-purple-600 to-orange-500 rounded-xl font-black text-xs text-white cursor-pointer hover:opacity-90 active:scale-95 transition-all">
-                Send 🚀
-              </button>
+            {/* Form Input Message */}
+            <form onSubmit={sendMessageForm} className="p-3 bg-zinc-950/40 border-t border-white/5 flex gap-2 relative z-50">
+              <input type="text" value={input} onChange={(e) => setInput(e.target.value)} placeholder={isRegistered ? "Type message here..." : "Sign up to unlock custom themes, mic & attachments! 🔒"} className="flex-1 bg-white/[0.03] border border-white/5 rounded-xl px-4 py-3 text-xs font-semibold outline-none text-zinc-200" disabled={!isRegistered} />
+              <button type="submit" className="px-5 py-3 bg-gradient-to-r from-purple-600 to-orange-500 rounded-xl font-black text-xs text-white cursor-pointer" disabled={!isRegistered}>Send 🚀</button>
             </form>
           </div>
 
           {/* Directory Sidebar */}
           <div className="lg:col-span-1 bg-white/[0.02] border border-white/5 rounded-2xl p-4 flex flex-col backdrop-blur-md">
-            <div className="mb-3 pb-2 border-b border-white/5">
-              <h2 className="text-xs font-black text-zinc-400 uppercase">👥 Active Room</h2>
-            </div>
+            <div className="mb-3 pb-2 border-b border-white/5"><h2 className="text-xs font-black text-zinc-400 uppercase">👥 Active Room</h2></div>
             <div className="flex-1 overflow-y-auto space-y-2 custom-scrollbar">
               {usersList.map((u) => (
                 <div key={u._id || u.username} className="p-2.5 rounded-xl bg-white/[0.01] border border-white/5 flex items-center gap-2">
-                  <span className="text-[12px] text-green-500">●</span>
-                  <span className="text-xs font-bold text-zinc-400 truncate">{u.username}</span>
+                  <span className="text-[12px] text-green-500">●</span> <span className="text-xs font-bold text-zinc-400 truncate">{u.username}</span>
                 </div>
               ))}
             </div>
