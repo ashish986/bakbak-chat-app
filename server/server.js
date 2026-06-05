@@ -77,6 +77,76 @@ app.get("/", (req, res) => {
 // Active Users State
 let activeUsers = {}; 
 
+// ========================================================
+// 👑 📊 CRASH-FREE ADMIN DASHBOARD METRICS API
+// ========================================================
+app.get("/api/admin/dashboard-stats", async (req, res) => {
+  try {
+    // 1. Safe Model Import Check (User.js vs user.js case sensitivity handler)
+    let User;
+    try {
+      User = require("./models/User");
+    } catch (e) {
+      User = require("./models/user");
+    }
+
+    const totalRegistered = await User.countDocuments();
+    
+    // Last 24 hours integration logs
+    const past24Hours = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const newUsersToday = await User.countDocuments({ createdAt: { $gte: past24Hours } });
+
+    // 2. Total Messages (Safe Error Check)
+    let totalMessages = 0;
+    try {
+      totalMessages = await Message.countDocuments();
+    } catch(e) { 
+      console.log("Message count skip"); 
+    }
+
+    // 3. Sockets Active Connection Count
+    const totalOnlineSockets = io?.sockets?.sockets?.size || 0;
+
+    // 4. Live Active Rooms List Calculation
+    const allRooms = io?.sockets?.adapter?.rooms;
+    let activeRoomsList = [];
+
+    if (allRooms) {
+      allRooms.forEach((v, k) => {
+        // Filter out automatic socket private ID rooms
+        if (io?.sockets?.sockets && !io.sockets.sockets.has(k)) {
+          activeRoomsList.push({
+            roomName: k,
+            onlineCount: v.size
+          });
+        }
+      });
+    }
+
+    // Send successful data packet to admin page
+    res.json({
+      status: "Success",
+      metrics: {
+        totalRegisteredUsers: totalRegistered || 0,
+        newUsersRegisteredToday: newUsersToday || 0,
+        currentOnlineUsers: totalOnlineSockets,
+        totalActiveRoomsCount: activeRoomsList.length,
+        totalGlobalMessagesCount: totalMessages
+      },
+      liveRooms: activeRoomsList,
+      liveUsers: Object.values(activeUsers || {})
+    });
+
+  } catch (err) {
+    console.error("❌ CRITICAL ADMIN API ERROR:", err.message);
+    res.status(500).json({ error: "Dashboard data fetch crash", detail: err.message });
+  }
+});
+
+
+// ========================================================
+// ⚡ SOCKET CONNECTIONS ENGINE
+// ========================================================
 io.on("connection", (socket) => {
   console.log(`User connected: ${socket.id}`);
 
@@ -108,7 +178,6 @@ io.on("connection", (socket) => {
                                        .limit(50);
       
       const historyData = oldMessages.map(m => {
-        // Safe detection for stickers, images and voice notes in history
         const textStr = m.text || "";
         const isStickerCheck = textStr.includes("[") && textStr.includes("]");
         const isAudioCheck = textStr.startsWith("data:audio");
@@ -135,22 +204,17 @@ io.on("connection", (socket) => {
     }
   });
 
-  // ========================================================
-  // ⚡ 2. SECURE SEND MESSAGE ENGINE (AUDIO & MEDIA EXTENSION) ⚡
-  // ========================================================
+  // ⚡ 2. SECURE SEND MESSAGE ENGINE (AUDIO & MEDIA EXTENSION)
   socket.on("send_message", async (data) => {
     const targetRoom = data.room || data.roomId;
     let cleanText = data.text;
     const senderName = String(data.sender || "Guest");
 
-    // 🔒 BACKEND GUEST GUARD
-    // Agar koi guest user direct console window se sticker, audio ya image bhejne ki koshish karega, toh yahi block ho jayega
     if ((data.isSticker || data.isImage || data.isAudio) && senderName.toLowerCase().startsWith("guest")) {
       console.log(`🚫 SECURITY GUARD: Guest [${senderName}] tried to bypass and send media. BLOCKED!`);
       return; 
     }
 
-    // A. Profanity Filter Execution (Sirf normal text par chalega, heavy Base64 strings ko touch nahi karega)
     if (cleanText && typeof cleanText === "string" && !data.isAudio && !cleanText.startsWith("data:audio")) {
       blacklistedSlangs.forEach((word) => {
         const escapedWord = word.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
@@ -159,7 +223,6 @@ io.on("connection", (socket) => {
       });
     }
 
-    // Saare parameters payload ke sath merge kiye taaki frontend seamlessly read kare
     const finalData = {
       ...data,
       text: cleanText,
@@ -168,7 +231,6 @@ io.on("connection", (socket) => {
       isAudio: data.isAudio || false
     };
 
-    // 💾 B. SAVE TO MONGOOSE
     if (!data.isWhisper) {
       try {
         const savedMsg = await Message.create({
@@ -182,7 +244,6 @@ io.on("connection", (socket) => {
       }
     }
 
-    // C. Check if it's a Whisper (Private Message)
     if (data.isWhisper && data.whisperTo) {
       console.log(`🔒 Whisper from [${senderName}] to [${data.whisperTo}]`);
 
@@ -196,7 +257,6 @@ io.on("connection", (socket) => {
         io.to(targetUserSession.socketId).emit("receive_message", finalData);
       }
     } else {
-      // D. Normal Public Broadcast (Room ke baki sabhi verified log audio/stickers sun/dekh payenge)
       console.log(`💬 Broadcast message/media to room [${targetRoom}] from [${senderName}]`);
       io.to(targetRoom).emit("receive_message", finalData);
     }
