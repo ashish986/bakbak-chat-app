@@ -101,24 +101,23 @@ io.on("connection", (socket) => {
     io.to(roomId).emit("update_online_count", clientCount);
     io.emit("update_users_status", Object.values(activeUsers));
 
-    // 🕒 📑 DATABASE ENGINE: Load Past 50 Messages on Join (Fixed Schema Key: room)
+    // 🕒 📑 DATABASE ENGINE: Load Past 50 Messages on Join
     try {
-      // Aapke schema ke mutabik hum '{ room: roomId }' dhoondhenge
       const oldMessages = await Message.find({ room: String(roomId) })
-                                       .sort({ createdAt: 1 }) // timestamps waala field use hoga
+                                       .sort({ createdAt: 1 }) 
                                        .limit(50);
       
       const historyData = oldMessages.map(m => ({
         id: m._id.toString(),
-        room: m.room, // Schema validation synced
+        room: m.room, 
         sender: m.sender || "Guest",
         text: m.text,
         isWhisper: false,
         whisperTo: null,
+        isSticker: m.text.includes("[") && m.text.includes("]"), // Purani history ke stickers pehchanne ke liye safely map kiya
         time: new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       }));
       
-      // Request karne waale browser ko data bhej do
       socket.emit("chat_history", historyData);
       console.log(`📜 DB Connect Success: Sent ${historyData.length} messages history to user: ${socket.id}`);
     } catch (err) {
@@ -127,11 +126,19 @@ io.on("connection", (socket) => {
   });
 
   // ========================================================
-  // ⚡ 2. SECURE SEND MESSAGE ENGINE (SCHEMA MAPPED FIXED) ⚡
+  // ⚡ 2. SECURE SEND MESSAGE ENGINE (WITH GUEST RESTRICTION GATES) ⚡
   // ========================================================
   socket.on("send_message", async (data) => {
     const targetRoom = data.room || data.roomId;
     let cleanText = data.text;
+    const senderName = String(data.sender || "Guest");
+
+    // 🔒 BACKEND GUEST GUARD
+    // Agar koi guest user direct console script se sticker bhejne ki koshish karega, toh yahi drop ho jayega
+    if (data.isSticker && senderName.toLowerCase().startsWith("guest")) {
+      console.log(`🚫 SECURITY GUARD: Guest [${senderName}] tried to bypass and send a sticker. BLOCKED!`);
+      return; 
+    }
 
     // A. Profanity Filter Execution
     if (cleanText && typeof cleanText === "string") {
@@ -142,19 +149,20 @@ io.on("connection", (socket) => {
       });
     }
 
+    // Dynamic text-sticker variables ko structurally preserve kiya
     const finalData = {
       ...data,
-      text: cleanText
+      text: cleanText,
+      isSticker: data.isSticker || false
     };
 
-    // 💾 B. SAVE TO MONGOOSE (Aapke schema keys 'room', 'sender', 'text' ke sath strictly fix kiya)
+    // 💾 B. SAVE TO MONGOOSE
     if (!data.isWhisper) {
       try {
         const savedMsg = await Message.create({
-          room: String(targetRoom), // Schema mein 'room' field hai
-          sender: String(data.sender), // Pure string username validation
+          room: String(targetRoom), 
+          sender: senderName, 
           text: String(cleanText)
-          // Schema mein timestamps: true hai toh createdAt manually likhne ki zaroorat nahi hai!
         });
         console.log("💾 MongoDB Save Confirmed! Generated ID:", savedMsg._id);
       } catch (err) {
@@ -164,7 +172,7 @@ io.on("connection", (socket) => {
 
     // C. Check if it's a Whisper (Private Message)
     if (data.isWhisper && data.whisperTo) {
-      console.log(`🔒 Whisper from [${data.sender}] to [${data.whisperTo}]:`, cleanText);
+      console.log(`🔒 Whisper from [${senderName}] to [${data.whisperTo}]:`, cleanText);
 
       const targetUserSession = Object.values(activeUsers).find(
         (u) => u.username === data.whisperTo
