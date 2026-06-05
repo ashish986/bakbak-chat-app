@@ -12,6 +12,15 @@ const Message = require("./models/Message");
 const app = express();
 const server = http.createServer(app);
 
+// 🔒 STRICT PROFANITY FILTER LIST
+const blacklistedSlangs = [
+  "motherfucker", 
+  "mother fucker",
+  "mf", 
+  "gaali1", 
+  "gaali2"
+];
+
 // 🟢 Allowed Origins
 const allowedOrigins = [
   "https://bakbakchat.vercel.app",
@@ -81,6 +90,7 @@ io.on("connection", (socket) => {
 
     if (userData && userData.username) {
       activeUsers[socket.id] = {
+        socketId: socket.id, // Target sockets track karne ke liye save kiya
         _id: userData._id || userData.id || socket.id,
         username: userData.username,
         isOnline: true
@@ -93,20 +103,48 @@ io.on("connection", (socket) => {
   });
 
   // ========================================================
-  // ⚡ 2. SIMPLE & CLEAN SEND MESSAGE ENGINE (NO FILTERS) ⚡
+  // ⚡ 2. SECURE SEND MESSAGE ENGINE (WITH FILTER & WHISPER) ⚡
   // ========================================================
   socket.on("send_message", (data) => {
     const targetRoom = data.room || data.roomId;
-    
-    // Koi badword list nahi, koi filter nahi, ekdum direct raw pass
+    let cleanText = data.text;
+
+    // A. Profanity Filter Execution
+    if (cleanText && typeof cleanText === "string") {
+      blacklistedSlangs.forEach((word) => {
+        const escapedWord = word.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+        const regex = new RegExp(escapedWord, "gi");
+        cleanText = cleanText.replace(regex, "****");
+      });
+    }
+
+    // Filtered data object structure build karo
     const finalData = {
-      ...data
+      ...data,
+      text: cleanText
     };
 
-    console.log(`💬 Broadcast message to room [${targetRoom}]:`, data.text);
+    // B. Check if it's a Whisper (Private Message)
+    if (data.isWhisper && data.whisperTo) {
+      console.log(`🔒 Whisper from [${data.sender}] to [${data.whisperTo}]:`, cleanText);
 
-    // Poore room ko exact message ek sath bhejdo
-    io.to(targetRoom).emit("receive_message", finalData);
+      // Room directory ke andar se targeted user ka active socket id dhundo
+      const targetUserSession = Object.values(activeUsers).find(
+        (u) => u.username === data.whisperTo
+      );
+
+      // Sender ko filtered copy wapas bhejo (taki screen par single bubble update ho jaye)
+      socket.emit("receive_message", finalData);
+
+      // Agar target user online hai aur usi room session me hai, toh sirf usey bhejo
+      if (targetUserSession && targetUserSession.socketId) {
+        io.to(targetUserSession.socketId).emit("receive_message", finalData);
+      }
+    } else {
+      // C. Normal Broadcast (Pure Room Feed)
+      console.log(`💬 Broadcast message to room [${targetRoom}]:`, cleanText);
+      io.to(targetRoom).emit("receive_message", finalData);
+    }
   });
 
   // 3. Mark As Read
