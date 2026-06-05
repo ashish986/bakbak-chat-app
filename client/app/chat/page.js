@@ -1,14 +1,15 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { useRouter } from "next/navigation";
 import io from "socket.io-client";
 
-// 🔌 GLOBAL SOCKET INITIALIZATION (Component ke baahar)
-// Taaki React StrictMode ya re-renders ki wajah se multiple duplicate connections na banein.
+// 🔌 GLOBAL SOCKET INITIALIZATION
 const SOCKET_URL = "https://bakbak-backend-j1o6.onrender.com";
 let globalSocket = null;
 
 export default function Chat() {
+  const router = useRouter();
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState([]);
   const [currentUser, setCurrentUser] = useState(null);
@@ -18,6 +19,9 @@ export default function Chat() {
   const typingTimeoutRef = useRef(null);
 
   const roomId = "general";
+
+  // 🧠 Smart Guest Detector derived helper
+  const isGuest = currentUser?.username?.toLowerCase().startsWith("guest") || !currentUser;
 
   useEffect(() => {
     // 1. LocalStorage se user safely load karo
@@ -40,18 +44,18 @@ export default function Chat() {
     // Handshake room connect trigger
     globalSocket.emit("join_room", { room: roomId, user: userObj });
 
-    // 📩 STANDARD RECEIVER: Jo server se aayega, use list me daalega
+    // 📩 STANDARD RECEIVER
     const handleIncomingMessage = (data) => {
       setMessages((prev) => {
         const incomingId = data.id || data._id || data.createdAt;
         
-        // ID check duplicate prevention (safeguard)
+        // ID check duplicate prevention
         const exists = prev.some((msg) => {
           const existingId = msg.id || msg._id || msg.createdAt;
           return String(existingId) === String(incomingId);
         });
 
-        if (exists) return prev; // Agar same ID ka message pehle se hai, toh drop kar do
+        if (exists) return prev; 
         
         return [...prev, data];
       });
@@ -68,9 +72,22 @@ export default function Chat() {
       }
     };
 
-    // 🌟 LISTENERS FLUSH: Lagane se pehle purane saare listeners completely uda do
+    // 🥾 🔴 NEW LISTENER: ADMIN KICK RADAR
+    const handleAdminKickNotice = (data) => {
+      const myUsername = userObj?.username || "Guest";
+      if (data.targetUsername.toLowerCase() === myUsername.toLowerCase()) {
+        alert(data.message || "🚨 You have been kicked from the server by Admin!");
+        localStorage.removeItem("user"); // Clear data token session logs
+        window.location.href = "/"; // Instantly throw out user to landing homepage
+      }
+    };
+
+    // 🌟 LISTENERS FLUSH & ASSIGNMENT
     globalSocket.removeAllListeners("receive_message");
     globalSocket.on("receive_message", handleIncomingMessage);
+
+    globalSocket.removeAllListeners("user_got_kicked");
+    globalSocket.on("user_got_kicked", handleAdminKickNotice);
 
     globalSocket.removeAllListeners("messages_read");
     globalSocket.on("messages_read", () => {
@@ -94,17 +111,17 @@ export default function Chat() {
     return () => {
       if (globalSocket) {
         globalSocket.off("receive_message", handleIncomingMessage);
+        globalSocket.off("user_got_kicked", handleAdminKickNotice);
       }
     };
   }, []);
 
   // 🚀 SEND MESSAGE METHOD
   const sendMessage = (e) => {
-    if (e && e.preventDefault) e.preventDefault(); // Stop raw form submission browser refresh
+    if (e && e.preventDefault) e.preventDefault(); 
     if (!message.trim()) return;
 
-    const myId = currentUser?._id || currentUser?.id;
-    // Standard unique unique identity string creation
+    const myId = currentUser?._id || currentUser?.id || `guest-${Date.now()}`;
     const uniqueMsgId = `msg-${myId}-${Date.now()}-${Math.floor(Math.random() * 99999)}`;
 
     const messageData = {
@@ -119,7 +136,6 @@ export default function Chat() {
       }
     };
 
-    // Server pipeline ko directly emit karo (No local array pushing!)
     if (globalSocket && globalSocket.connected) {
       globalSocket.emit("send_message", messageData);
     }
@@ -136,8 +152,8 @@ export default function Chat() {
     if (globalSocket) {
       globalSocket.emit("typing", { 
         room: roomId, 
-        username: currentUser?.username || "Someone",
-        senderId: currentUser?._id || currentUser?.id 
+        username: currentUser?.username || "Guest",
+        senderId: currentUser?._id || currentUser?.id || "guest-id"
       });
     }
 
@@ -154,16 +170,24 @@ export default function Chat() {
     <div className="min-h-screen bg-[#0b0b0f] text-white p-6 pt-24">
       <div className="max-w-2xl mx-auto flex flex-col h-[85vh]">
         
-        <h1 className="text-4xl font-black mb-6 bg-gradient-to-r from-purple-400 to-orange-400 bg-clip-text text-transparent">
-          BakBak Room 💬 (Normal Plain Mode)
-        </h1>
+        {/* Head Room Panel Label */}
+        <div className="flex justify-between items-center mb-6">
+          <h1 className="text-3xl font-black bg-gradient-to-r from-purple-400 to-orange-400 bg-clip-text text-transparent uppercase tracking-wider">
+            BakBak Room 💬
+          </h1>
+          {isGuest && (
+            <span className="text-[10px] bg-amber-500/10 border border-amber-500/20 text-amber-400 font-black px-2.5 py-1 rounded-md uppercase tracking-wider animate-pulse">
+              🔒 Guest Mode Active
+            </span>
+          )}
+        </div>
 
-        {/* Chat Messages Render List Container Frame */}
+        {/* Chat Messages Container */}
         <div className="flex-1 overflow-y-auto space-y-4 mb-4 pr-2 custom-scrollbar">
           {messages.map((msg, index) => {
             const myId = currentUser?._id || currentUser?.id;
-            const senderId = typeof msg.sender === "object" ? (msg.sender?._id || msg.sender?.id) : msg.sender;
-            const isMe = String(senderId) === String(myId);
+            const senderId = typeof msg.sender === "object" ? (data?.sender?._id || msg.sender?._id || msg.sender?.id) : msg.sender;
+            const isMe = String(senderId) === String(myId) || (isGuest && msg.sender?.username === currentUser?.username);
 
             let displayName = "";
             if (!isMe) {
@@ -195,7 +219,7 @@ export default function Chat() {
                     {msg.text}
                   </div>
 
-                  {isMe && (
+                  {isMe && !isGuest && (
                     <div className="text-[10px] text-zinc-500 mt-1 flex items-center gap-1 px-1">
                       {msg.status === "read" ? (
                         <span className="text-sky-400 font-bold flex">✓✓</span> 
@@ -210,6 +234,7 @@ export default function Chat() {
           })}
         </div>
 
+        {/* Typing Status Display Indicator */}
         <div className="h-6 mb-2">
           {isTyping && (
             <p className="text-xs text-purple-400 italic animate-pulse px-2">
@@ -218,22 +243,29 @@ export default function Chat() {
           )}
         </div>
 
-        {/* Input Text Form Wrapping layout */}
-        <form onSubmit={sendMessage} className="flex gap-4 bg-white/5 p-2 rounded-2xl border border-white/10 backdrop-blur-xl">
-          <input
-            value={message}
-            onChange={handleInputChange}
-            placeholder="Type normal message..."
-            className="flex-1 p-4 rounded-xl bg-black/40 border border-white/5 outline-none focus:border-purple-500 text-white transition-all"
-          />
+        {/* Input Layout Framework */}
+        <div className="flex flex-col gap-2">
+          {isGuest && (
+            <p className="text-[10px] text-zinc-500 font-bold px-2">
+              💡 Tip: Registered accounts unlock custom themes and file triggers. Feel free to text!
+            </p>
+          )}
+          <form onSubmit={sendMessage} className="flex gap-4 bg-white/5 p-2 rounded-2xl border border-white/10 backdrop-blur-xl">
+            <input
+              value={message}
+              onChange={handleInputChange}
+              placeholder={isGuest ? "Type your chat message here as Guest..." : "Type normal message..."}
+              className="flex-1 p-4 rounded-xl bg-black/40 border border-white/5 outline-none focus:border-purple-500 text-white transition-all placeholder:text-zinc-600 text-sm"
+            />
 
-          <button
-            type="submit"
-            className="px-6 rounded-xl bg-gradient-to-r from-purple-600 to-orange-500 font-bold hover:scale-[1.02] text-white shadow-md"
-          >
-            Send
-          </button>
-        </form>
+            <button
+              type="submit"
+              className="px-6 rounded-xl bg-gradient-to-r from-purple-600 to-orange-500 font-bold hover:scale-[1.02] text-white shadow-md active:scale-95 text-xs uppercase tracking-wider transition-all"
+            >
+              Send
+            </button>
+          </form>
+        </div>
 
       </div>
     </div>
