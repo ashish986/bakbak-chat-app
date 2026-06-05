@@ -74,7 +74,7 @@ app.get("/", (req, res) => {
   res.json({ app: "BakBak API", status: "Running" });
 });
 
-// Active Users State
+// Active Users State (Added violation tracking keys)
 let activeUsers = {}; 
 
 // ========================================================
@@ -82,7 +82,6 @@ let activeUsers = {};
 // ========================================================
 app.get("/api/admin/dashboard-stats", async (req, res) => {
   try {
-    // 1. Safe Model Import Check (User.js vs user.js case sensitivity handler)
     let User;
     try {
       User = require("./models/User");
@@ -92,11 +91,9 @@ app.get("/api/admin/dashboard-stats", async (req, res) => {
 
     const totalRegistered = await User.countDocuments();
     
-    // Last 24 hours integration logs
     const past24Hours = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const newUsersToday = await User.countDocuments({ createdAt: { $gte: past24Hours } });
 
-    // 2. Total Messages (Safe Error Check)
     let totalMessages = 0;
     try {
       totalMessages = await Message.countDocuments();
@@ -104,16 +101,13 @@ app.get("/api/admin/dashboard-stats", async (req, res) => {
       console.log("Message count skip"); 
     }
 
-    // 3. Sockets Active Connection Count
     const totalOnlineSockets = io?.sockets?.sockets?.size || 0;
 
-    // 4. Live Active Rooms List Calculation
     const allRooms = io?.sockets?.adapter?.rooms;
     let activeRoomsList = [];
 
     if (allRooms) {
       allRooms.forEach((v, k) => {
-        // Filter out automatic socket private ID rooms
         if (io?.sockets?.sockets && !io.sockets.sockets.has(k)) {
           activeRoomsList.push({
             roomName: k,
@@ -123,7 +117,7 @@ app.get("/api/admin/dashboard-stats", async (req, res) => {
       });
     }
 
-    // Send successful data packet to admin page
+    // Send successful data packet to admin page (Including live violations)
     res.json({
       status: "Success",
       metrics: {
@@ -159,11 +153,14 @@ io.on("connection", (socket) => {
     console.log(`User joined room: ${roomId}`);
 
     if (userData && userData.username) {
+      // Default structure setup with abuse/link tracking state
       activeUsers[socket.id] = {
         socketId: socket.id, 
         _id: userData._id || userData.id || socket.id,
         username: userData.username,
-        isOnline: true
+        isOnline: true,
+        violationCount: activeUsers[socket.id]?.violationCount || 0,
+        lastViolationType: activeUsers[socket.id]?.lastViolationType || "None"
       };
     }
 
@@ -215,12 +212,46 @@ io.on("connection", (socket) => {
       return; 
     }
 
+    // 🔗 DETECT LINKS PROTOCOL (Anti-Spam)
+    const urlRegex = /(https?:\/\/[^\s]+)|(www\.[^\s]+)|([a-zA-Z0-9-]+\.(com|net|org|in|xyz|io|co|tk))/gi;
+    if (cleanText && typeof cleanText === "string" && !data.isAudio && urlRegex.test(cleanText)) {
+      console.log(`🚫 LINK BLOCKED: [${senderName}] tried sending a URL.`);
+      
+      // Track Link Violation inside Admin logs
+      if (activeUsers[socket.id]) {
+        activeUsers[socket.id].violationCount += 1;
+        activeUsers[socket.id].lastViolationType = "Link Posting";
+        io.emit("update_users_status", Object.values(activeUsers)); // Real-time notify admin panel
+      }
+
+      // Notify the sender system privately that links are restricted
+      socket.emit("receive_message", {
+        ...data,
+        sender: "SYSTEM",
+        text: "⚠️ Warning: Chat ke andar koi bhi Links/URLs post karna sakht mana hai!",
+        isSystemNotice: true
+      });
+      return; 
+    }
+
+    // 🤬 DETECT GALI/PROFANITY PROTOCOL
+    let containsSlang = false;
     if (cleanText && typeof cleanText === "string" && !data.isAudio && !cleanText.startsWith("data:audio")) {
       blacklistedSlangs.forEach((word) => {
         const escapedWord = word.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
         const regex = new RegExp(escapedWord, "gi");
-        cleanText = cleanText.replace(regex, "****");
+        if (regex.test(cleanText)) {
+          containsSlang = true;
+          cleanText = cleanText.replace(regex, "****");
+        }
       });
+    }
+
+    // If toxic language detected, add points to his ban profile
+    if (containsSlang && activeUsers[socket.id]) {
+      activeUsers[socket.id].violationCount += 1;
+      activeUsers[socket.id].lastViolationType = "Abusive Words";
+      io.emit("update_users_status", Object.values(activeUsers)); // Sync dashboard stats
     }
 
     const finalData = {
@@ -282,19 +313,74 @@ io.on("connection", (socket) => {
     socket.to(targetRoom).emit("user_stop_typing");
   });
 
-  // 5. Super Admin Kick
-  socket.on("admin_kick_user", (data) => {
-    const { targetUsername, adminName, room } = data;
-    const targetRoom = room || "general";
-    console.log(`🚫 Admin [${adminName}] is removing [${targetUsername}]`);
+  // 5. Super Admin Kick (Old Room Specific Room Kick)
+ // 🥾 🔥 6. SAVAGE ENGLISH SLANGS & GLOBAL BAN ENGINE
+  socket.on("admin_global_kick", (data) => {
+    const { targetUsername, targetSocketId, adminName, room } = data;
+    const targetRoom = room || "general"; 
 
-    io.to(targetRoom).emit("user_got_kicked", {
-      targetUsername: targetUsername,
-      message: `Action Required: You have been removed from the room by Admin (${adminName}).`
-    });
+    // Savage & Cool English internet slangs for the room broadcast
+    const roomEnglishSlangs = [
+      `🚀 Admin just yeeted [${targetUsername}] out of the server!`,
+      `🤫 GG WP! [${targetUsername}] got caught lacking and was permanently deleted.`,
+      `🥾 [${targetUsername}] was acting sus and got hit by the ban hammer!`,
+      `🧹 Clear the runway! [${targetUsername}] has left the chat... involuntarily.`,
+      `🎭 [${targetUsername}] tried to cook but ended up getting cooked by the Admin.`,
+      `🛑 Access denied! [${targetUsername}] was too toxic for this room.`
+    ];
+
+    // Pick a random English slang from the array
+    const randomSlangMessage = roomEnglishSlangs[Math.floor(Math.random() * roomEnglishSlangs.length)];
+
+    console.log(`🚨 GLOBAL NUKE: Admin [${adminName}] is kicking [${targetUsername}].`);
+
+    if (targetSocketId) {
+      // 1. Send personalized strict warning to that toxic user
+      io.to(targetSocketId).emit("user_got_kicked", {
+        targetUsername: targetUsername,
+        message: "🚨 SERVER BAN: You have been disconnected by the Admin for violating chat room rules!"
+      });
+
+      // 2. Broadcast the savage English slang to the whole room
+      io.to(targetRoom).emit("receive_message", {
+        id: "SYSTEM_BAN_" + Date.now(),
+        room: targetRoom,
+        sender: "👑 SYSTEM GUARD",
+        text: randomSlangMessage,
+        isSystemNotice: true,
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      });
+
+      // 3. Sever the websocket link completely
+      const badSocket = io.sockets.sockets.get(targetSocketId);
+      if (badSocket) {
+        badSocket.disconnect(true);
+        console.log(`💥 Connection killed for: ${targetSocketId}`);
+      }
+    }
   });
 
-  // 6. Disconnect Setup
+  // 🥾 🔥 6. NEW GLOBAL BAN ENGINE (Sever Connection Instantly)
+  socket.on("admin_global_kick", (data) => {
+    const { targetUsername, targetSocketId, adminName } = data;
+    console.log(`🚨 GLOBAL NUKE: Admin [${adminName}] is kicking [${targetUsername}] from server.`);
+
+    if (targetSocketId) {
+      // Send termination signal via active client socket
+      io.to(targetSocketId).emit("user_got_kicked", {
+        targetUsername: targetUsername,
+        message: "🚨 SERVER BAN: Aapko Admin dwara rules todne ke kaaran chat server se DISCONNECT kar diya gaya hai!"
+      });
+
+      const badSocket = io.sockets.sockets.get(targetSocketId);
+      if (badSocket) {
+        badSocket.disconnect(true); // Kill websocket connection pipeline
+        console.log(`💥 Terminated connection safely for: ${targetSocketId}`);
+      }
+    }
+  });
+
+  // 7. Disconnect Setup
   socket.on("disconnecting", () => {
     for (const room of socket.rooms) {
       if (room !== socket.id) {
