@@ -8,6 +8,18 @@ const socket = io("https://bakbak-backend-j1o6.onrender.com", {
   transports: ["websocket", "polling"]
 }); 
 
+const clientSideSlangs = ["motherfucker", "mother fucker", "mf", "gaali1", "gaali2"];
+const filterLocalText = (rawText) => {
+  if (!rawText) return "";
+  let clean = rawText;
+  clientSideSlangs.forEach((word) => {
+    const escapedWord = word.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+    const regex = new RegExp(escapedWord, "gi");
+    clean = clean.replace(regex, "****");
+  });
+  return clean;
+};
+
 export default function Chat() {
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState([]);
@@ -27,17 +39,16 @@ export default function Chat() {
       setCurrentUser(userObj);
     }
 
-    // Pass user object safely during room join
     socket.emit("join_room", { room: roomId, user: userObj });
 
+    // 📩 1. Dusron ke messages catch karo
     socket.off("receive_message");
     socket.on("receive_message", (data) => {
-      // 🌟 STOPS DUPLICATES AT ARRAY STATE LEVEL:
+      // 🌟 DEDUPLICATION ENFORCER: Map maping override strategy
       setMessages((prev) => {
-        const matchingId = data.id || data.createdAt;
-        const exists = prev.some((msg) => (msg.id || msg.createdAt) === matchingId);
-        if (exists) return prev; 
-        return [...prev, data];
+        const msgMap = new Map(prev.map(m => [m.id, m]));
+        msgMap.set(data.id, data); // Agar same ID aayi, toh overwrite ho jayegi, duplicate bubble NAI BANEGA!
+        return Array.from(msgMap.values());
       });
 
       const myId = userObj?._id || userObj?.id;
@@ -50,6 +61,19 @@ export default function Chat() {
 
         socket.emit("mark_as_read", { room: roomId, messageId: data.id || data.createdAt });
       }
+    });
+
+    // 📩 2. Apne message ka confirmation status check karo
+    socket.off("message_status_ack");
+    socket.on("message_status_ack", (ack) => {
+      setMessages((prev) => {
+        const msgMap = new Map(prev.map(m => [m.id, m]));
+        if (msgMap.has(ack.id)) {
+          const original = msgMap.get(ack.id);
+          msgMap.set(ack.id, { ...original, text: ack.text, status: "sent" });
+        }
+        return Array.from(msgMap.values());
+      });
     });
 
     socket.off("messages_read");
@@ -73,30 +97,40 @@ export default function Chat() {
 
     return () => {
       socket.off("receive_message");
+      socket.off("message_status_ack");
       socket.off("messages_read");
       socket.off("user_typing");
       socket.off("user_stop_typing");
     };
   }, []);
 
+  // 🚀 SEND MESSAGE FUNCTION
   const sendMessage = () => {
     if (!message.trim()) return;
 
     const myId = currentUser?._id || currentUser?.id;
-    // Build an absolutely unique ID for mapping keys
+    // Strict unique identification string
     const uniqueId = `msg-${myId}-${Date.now()}`;
+    const localCleanText = filterLocalText(message.trim());
 
     const messageData = {
       id: uniqueId, 
       room: roomId,
-      text: message.trim(),
-      status: "sent", 
+      text: message.trim(), 
+      status: "sending", 
       createdAt: new Date().toISOString(),
       sender: {
         _id: myId,
         username: currentUser?.username || "Me"
       }
     };
+
+    // 🌟 Map validation level insertion for local display
+    setMessages((prev) => {
+      const msgMap = new Map(prev.map(m => [m.id, m]));
+      msgMap.set(uniqueId, { ...messageData, text: localCleanText });
+      return Array.from(msgMap.values());
+    });
 
     socket.emit("send_message", messageData);
     setMessage("");
@@ -142,12 +176,9 @@ export default function Chat() {
               }
             }
 
-            // 🌟 Use unique key identification
-            const renderKey = msg.id || msg.createdAt;
-
             return (
               <div 
-                key={renderKey} 
+                key={msg.id} 
                 className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}
               >
                 {displayName && (

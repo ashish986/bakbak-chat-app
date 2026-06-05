@@ -102,11 +102,14 @@ io.on("connection", (socket) => {
   });
 
   // 2. Send Message (Standard Pipeline with Server-Side Filter Execution)
+  // ========================================================
+  // ⚡ 2. SEND MESSAGE ENGINE WITH STABLE REDIRECTION ⚡
+  // ========================================================
   socket.on("send_message", (data) => {
     const targetRoom = data.room || data.roomId;
     let cleanText = data.text;
 
-    // Filter processing
+    // Strict Profanity Filter Loop
     if (cleanText && typeof cleanText === "string") {
       blacklistedSlangs.forEach((word) => {
         const escapedWord = word.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
@@ -114,6 +117,19 @@ io.on("connection", (socket) => {
         cleanText = cleanText.replace(regex, "****");
       });
     }
+
+    const finalData = {
+      ...data,
+      text: cleanText
+    };
+
+    // 🌟 DUPLICATION FIX:
+    // Room ke baaki logon ko filtered message bhejo (Bhejnewale ko chhodkar)
+    socket.to(targetRoom).emit("receive_message", finalData);
+    
+    // Sirf bhejnewale ko ek feedback acknowledgement bhejo taaki message screen par single render ho
+    socket.emit("message_status_ack", { id: data.id, text: cleanText, status: "sent" });
+  });
 
     const finalData = {
       ...data,
