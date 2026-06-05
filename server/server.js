@@ -81,7 +81,7 @@ io.on("connection", (socket) => {
   console.log(`User connected: ${socket.id}`);
 
   // 1. Join Room
-  socket.on("join_room", (data) => {
+  socket.on("join_room", async (data) => {
     const roomId = typeof data === "string" ? data : data.room;
     const userData = data?.user;
 
@@ -90,7 +90,7 @@ io.on("connection", (socket) => {
 
     if (userData && userData.username) {
       activeUsers[socket.id] = {
-        socketId: socket.id, // Target sockets track karne ke liye save kiya
+        socketId: socket.id, 
         _id: userData._id || userData.id || socket.id,
         username: userData.username,
         isOnline: true
@@ -100,12 +100,36 @@ io.on("connection", (socket) => {
     const clientCount = io.sockets.adapter.rooms.get(roomId)?.size || 0;
     io.to(roomId).emit("update_online_count", clientCount);
     io.emit("update_users_status", Object.values(activeUsers));
+
+    // 🕒 📑 DATABASE ENGINE: Load Past 50 Messages on Join
+    try {
+      const oldMessages = await Message.find({ roomId: roomId })
+                                       .sort({ createdAt: 1 })
+                                       .limit(50);
+      
+      // Database format ko Frontend UI format se map karna safely
+      const historyData = oldMessages.map(m => ({
+        id: m._id.toString(),
+        room: m.roomId,
+        sender: m.sender,
+        text: m.text,
+        isWhisper: false,
+        whisperTo: null,
+        time: new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      }));
+      
+      // Sirf usi user ko history bhejenge jisne abhi join/refresh kiya hai
+      socket.emit("chat_history", historyData);
+      console.log(`📜 Sent history of ${historyData.length} messages to user: ${socket.id}`);
+    } catch (err) {
+      console.error("❌ MongoDB history fetch directly failed:", err.message);
+    }
   });
 
   // ========================================================
-  // ⚡ 2. SECURE SEND MESSAGE ENGINE (WITH FILTER & WHISPER) ⚡
+  // ⚡ 2. SECURE SEND MESSAGE ENGINE (WITH DB STORAGE, FILTER & WHISPER) ⚡
   // ========================================================
-  socket.on("send_message", (data) => {
+  socket.on("send_message", async (data) => {
     const targetRoom = data.room || data.roomId;
     let cleanText = data.text;
 
@@ -124,24 +148,38 @@ io.on("connection", (socket) => {
       text: cleanText
     };
 
-    // B. Check if it's a Whisper (Private Message)
+    // 💾 B. SAVE TO MONGOOSE (Sirf public messages database mein jayenge, private whispers nahi)
+    if (!data.isWhisper) {
+      try {
+        await Message.create({
+          roomId: targetRoom,
+          sender: data.sender, 
+          text: cleanText,
+          createdAt: new Date()
+        });
+        console.log("💾 Message saved inside MongoDB successfully!");
+      } catch (err) {
+        console.error("❌ Mongoose create tracking error:", err.message);
+      }
+    }
+
+    // C. Check if it's a Whisper (Private Message)
     if (data.isWhisper && data.whisperTo) {
       console.log(`🔒 Whisper from [${data.sender}] to [${data.whisperTo}]:`, cleanText);
 
-      // Room directory ke andar se targeted user ka active socket id dhundo
       const targetUserSession = Object.values(activeUsers).find(
         (u) => u.username === data.whisperTo
       );
 
-      // Sender ko filtered copy wapas bhejo (taki screen par single bubble update ho jaye)
+      // Sender ko filtered copy instantly pass karo
       socket.emit("receive_message", finalData);
 
-      // Agar target user online hai aur usi room session me hai, toh sirf usey bhejo
+      // Target user online hai toh usey copy pass karo
       if (targetUserSession && targetUserSession.socketId) {
         io.to(targetUserSession.socketId).emit("receive_message", finalData);
       }
     } else {
-      // C. Normal Broadcast (Pure Room Feed)
+      // D. Normal Public Broadcast (Sabko instantly milega, including the sender)
       console.log(`💬 Broadcast message to room [${targetRoom}]:`, cleanText);
       io.to(targetRoom).emit("receive_message", finalData);
     }
