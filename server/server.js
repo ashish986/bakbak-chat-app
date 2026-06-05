@@ -101,9 +101,8 @@ io.on("connection", (socket) => {
     io.emit("update_users_status", Object.values(activeUsers));
   });
 
-  // 2. Send Message (Standard Pipeline with Server-Side Filter Execution)
   // ========================================================
-  // ⚡ 2. SEND MESSAGE ENGINE WITH STABLE REDIRECTION ⚡
+  // ⚡ 2. CLEAN & FIXED SEND MESSAGE ENGINE ⚡
   // ========================================================
   socket.on("send_message", (data) => {
     const targetRoom = data.room || data.roomId;
@@ -123,20 +122,7 @@ io.on("connection", (socket) => {
       text: cleanText
     };
 
-    // 🌟 DUPLICATION FIX:
-    // Room ke baaki logon ko filtered message bhejo (Bhejnewale ko chhodkar)
-    socket.to(targetRoom).emit("receive_message", finalData);
-    
-    // Sirf bhejnewale ko ek feedback acknowledgement bhejo taaki message screen par single render ho
-    socket.emit("message_status_ack", { id: data.id, text: cleanText, status: "sent" });
-  });
-
-    const finalData = {
-      ...data,
-      text: cleanText
-    };
-
-    // 🌟 STANDARD BROADCAST WAY: Pure room ko ek hi baar bhejo
+    // 🌟 PURE ROOM BROADCAST: Poore room ko filtered text ek sath bhejdo (No duplicate hooks)
     io.to(targetRoom).emit("receive_message", finalData);
   });
 
