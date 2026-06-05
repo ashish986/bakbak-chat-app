@@ -3,11 +3,6 @@
 import { useState, useEffect, useRef } from "react";
 import io from "socket.io-client";
 
-const socket = io("https://bakbak-backend-j1o6.onrender.com", {
-  withCredentials: true,
-  transports: ["websocket", "polling"]
-}); 
-
 export default function Chat() {
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState([]);
@@ -17,9 +12,11 @@ export default function Chat() {
   const [typingUser, setTypingUser] = useState("");
   const typingTimeoutRef = useRef(null);
 
+  const socketRef = useRef(null);
   const roomId = "general"; 
 
   useEffect(() => {
+    // 💾 Hydrate User Data Safely
     const userJson = localStorage.getItem("user");
     let userObj = null;
     if (userJson) {
@@ -27,27 +24,41 @@ export default function Chat() {
       setCurrentUser(userObj);
     }
 
+    // 🔌 Singleton Socket Setup
+    if (!socketRef.current) {
+      socketRef.current = io("https://bakbak-backend-j1o6.onrender.com", {
+        withCredentials: true,
+        transports: ["websocket", "polling"]
+      });
+    }
+
+    const socket = socketRef.current;
+
+    // Join room setup
     socket.emit("join_room", { room: roomId, user: userObj });
 
-    // 📩 Server se aane waale filtered messages ko catch karo
+    // 📩 Message Receiver Execution (With Absolute De-duplication Guard)
     socket.off("receive_message");
     socket.on("receive_message", (data) => {
       setMessages((prev) => {
-        // Kisi bhi tarah ka dynamic ID match check karo (chahe mongo id ho ya timestamp)
-        const currentId = data.id || data._id || data.createdAt;
-        const exists = prev.some((msg) => (msg.id || msg._id || msg.createdAt) === currentId);
+        // Find if this unique packet or timestamp id already exists
+        const targetId = data.id || data._id || data.createdAt;
+        const isDuplicate = prev.some((msg) => (msg.id || msg._id || msg.createdAt) === targetId);
         
-        if (exists) return prev; // Agar pehle se list me hai, toh block karo
+        if (isDuplicate) {
+          return prev; // Stop array cloning completely
+        }
         return [...prev, data];
       });
 
+      // 🔔 Play Notification Audio safely for incoming client messages
       const myId = userObj?._id || userObj?.id;
       const senderId = typeof data.sender === "object" ? (data.sender?._id || data.sender?.id) : data.sender;
 
       if (String(senderId) !== String(myId)) {
         const audio = new Audio("/ping.mp3");
         audio.volume = 0.4;
-        audio.play().catch((err) => console.log("Audio blocked:", err));
+        audio.play().catch((err) => console.log("Audio play blocked:", err));
 
         socket.emit("mark_as_read", { room: roomId, messageId: data.id || data._id || data.createdAt });
       }
@@ -72,23 +83,27 @@ export default function Chat() {
       setIsTyping(false);
     });
 
+    // 🧼 Safe React Core Cleanup Function
     return () => {
-      socket.off("receive_message");
-      socket.off("messages_read");
-      socket.off("user_typing");
-      socket.off("user_stop_typing");
+      if (socket) {
+        socket.off("receive_message");
+        socket.off("messages_read");
+        socket.off("user_typing");
+        socket.off("user_stop_typing");
+      }
     };
   }, []);
 
-  // 🚀 SEND MESSAGE FUNCTION
+  // 🚀 SEND MESSAGE MECHANISM
   const sendMessage = () => {
     if (!message.trim()) return;
 
     const myId = currentUser?._id || currentUser?.id;
-    const timestampId = `msg-${myId}-${Date.now()}`;
+    // Multi-layered timestamp key generation
+    const uniqueMsgId = `msg-${myId}-${Date.now()}-${Math.floor(Math.random() * 100000)}`;
 
     const messageData = {
-      id: timestampId, // Ye unique ID backend par jayegi validation ke liye
+      id: uniqueMsgId, 
       room: roomId,
       text: message.trim(), 
       status: "sent", 
@@ -99,26 +114,34 @@ export default function Chat() {
       }
     };
 
-    // 🌟 KAHANI MEIN TWIST: Yahan hum locally screen par message add NAHI kar rahe hain!
-    // Hum sirf server ko bhej rahe hain, server hi ise filter karke sabko (including US) wapas dega.
-    socket.emit("send_message", messageData);
+    if (socketRef.current) {
+      socketRef.current.emit("send_message", messageData);
+    }
+    
     setMessage("");
-    socket.emit("stop_typing", { room: roomId });
+    
+    if (socketRef.current) {
+      socketRef.current.emit("stop_typing", { room: roomId });
+    }
   };
 
   const handleInputChange = (e) => {
     setMessage(e.target.value);
 
-    socket.emit("typing", { 
-      room: roomId, 
-      username: currentUser?.username || "Someone",
-      senderId: currentUser?._id || currentUser?.id 
-    });
+    if (socketRef.current) {
+      socketRef.current.emit("typing", { 
+        room: roomId, 
+        username: currentUser?.username || "Someone",
+        senderId: currentUser?._id || currentUser?.id 
+      });
+    }
 
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
     
     typingTimeoutRef.current = setTimeout(() => {
-      socket.emit("stop_typing", { room: roomId });
+      if (socketRef.current) {
+        socketRef.current.emit("stop_typing", { room: roomId });
+      }
     }, 2000);
   };
 
@@ -126,10 +149,12 @@ export default function Chat() {
     <div className="min-h-screen bg-[#0b0b0f] text-white p-6 pt-24">
       <div className="max-w-2xl mx-auto flex flex-col h-[85vh]">
         
+        {/* Chat Title */}
         <h1 className="text-4xl font-black mb-6 bg-gradient-to-r from-purple-400 to-orange-400 bg-clip-text text-transparent">
           BakBak Room 💬
         </h1>
 
+        {/* Scrollable Chat Window Layout */}
         <div className="flex-1 overflow-y-auto space-y-4 mb-4 pr-2 custom-scrollbar">
           {messages.map((msg, index) => {
             const myId = currentUser?._id || currentUser?.id;
@@ -145,12 +170,12 @@ export default function Chat() {
               }
             }
 
-            // Fallback unique key for map rendering safety
-            const messageKey = msg._id || msg.id || `fallback-key-${index}`;
+            // Generate strict render keys based on state fields
+            const finalRenderKey = msg.id || msg._id || `msg-index-${index}`;
 
             return (
               <div 
-                key={messageKey} 
+                key={finalRenderKey} 
                 className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}
               >
                 {displayName && (
@@ -170,6 +195,7 @@ export default function Chat() {
                     {msg.text}
                   </div>
 
+                  {/* Message Status Tick UI */}
                   {isMe && (
                     <div className="text-[10px] text-zinc-500 mt-1 flex items-center gap-1 px-1">
                       {msg.status === "read" ? (
@@ -185,6 +211,7 @@ export default function Chat() {
           })}
         </div>
 
+        {/* Realtime Typing Block */}
         <div className="h-6 mb-2">
           {isTyping && (
             <p className="text-xs text-purple-400 italic animate-pulse px-2">
@@ -193,6 +220,7 @@ export default function Chat() {
           )}
         </div>
 
+        {/* Input Controls Container */}
         <div className="flex gap-4 bg-white/5 p-2 rounded-2xl border border-white/10 backdrop-blur-xl">
           <input
             value={message}
