@@ -57,11 +57,10 @@ export default function ChatRoom() {
   const [input, setInput] = useState("");
   const [usersList, setUsersList] = useState([]); 
   const [currentTheme, setCurrentTheme] = useState("midnight");
-  const [showStickers, setShowStickers] = useState(false); // Controlled Slider State
-  const [showAttachInput, setShowAttachInput] = useState(false);
-  const [attachUrl, setAttachUrl] = useState("");
+  const [showStickers, setShowStickers] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
 
+  const fileInputRef = useRef(null); // 📂 Reference for hidden gallery input
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   const messagesEndRef = useRef(null);
@@ -171,19 +170,32 @@ export default function ChatRoom() {
 
   const sendSticker = (stickerText) => {
     transmitMessage(stickerText, { isSticker: true });
-    setShowStickers(false); // Send hone par drawer hide ho jaye
+    setShowStickers(false);
   };
 
   const appendEmoji = (emoji) => {
     setInput((prev) => prev + emoji);
   };
 
-  const handleSendImageLink = (e) => {
-    e.preventDefault();
-    if (!attachUrl.trim()) return;
-    transmitMessage(attachUrl.trim(), { isImage: true });
-    setAttachUrl("");
-    setShowAttachInput(false);
+  // 📂 DIRECT LOCAL GALLERY IMAGE BROWSE HANDLER
+  const handleImageBrowse = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    // Sirf images allow karenge
+    if (!file.type.startsWith("image/")) {
+      alert("❌ Please select an image file only (png, jpg, jpeg, webp)!");
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.readAsDataURL(file); // File ko instant Base64 code string mein badal dega
+    reader.onloadend = () => {
+      transmitMessage(reader.result, { isImage: true }); // Base64 raw data stream send
+    };
+    
+    // Input reset taaki same image dobara select ho sake
+    e.target.value = null;
   };
 
   const startRecording = async () => {
@@ -265,19 +277,23 @@ export default function ChatRoom() {
                   <div key={msgKey} className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}>
                     <span className="text-[10px] text-zinc-500 font-bold mb-0.5 px-1">{msg.sender}</span>
 
+                    {/* DYNAMIC MEDIA RENDERING CORE */}
                     {msg.isSticker ? (
                       <div className="p-2 text-2xl font-black select-none animate-pulse">{msg.text}</div>
-                    ) : msg.isImage || msg.text.startsWith("http") && (msg.text.match(/\.(jpeg|jpg|gif|png|webp)/i)) ? (
+                    ) : msg.isImage || msg.text.startsWith("data:image") || (msg.text.startsWith("http") && msg.text.match(/\.(jpeg|jpg|gif|png|webp)/i)) ? (
                       <div className="p-1 rounded-xl bg-zinc-900 border border-white/10 max-w-sm overflow-hidden shadow-xl">
-                        <img src={msg.text} alt="Attachment" className="w-full max-h-60 object-cover rounded-lg" />
+                        <img src={msg.text} alt="Shared Clip" className="w-full max-h-60 object-cover rounded-lg" />
+                        <span className="block text-[8px] text-white/40 px-1 mt-1 text-right">{msg.time}</span>
                       </div>
                     ) : msg.isAudio || msg.text.startsWith("data:audio") ? (
                       <div className="p-2 rounded-2xl bg-zinc-900/90 border border-purple-500/20 max-w-xs flex flex-col shadow-md">
                         <audio src={msg.text} controls className="h-8 max-w-[240px] custom-audio-player" />
+                        <span className="block text-[7px] text-purple-400/60 text-right pr-1 font-bold">{msg.time} 🎙️ Voice Note</span>
                       </div>
                     ) : (
                       <div className={`p-3 rounded-2xl max-w-md break-words text-xs font-semibold shadow-md ${isMe ? theme.myBubble : theme.otherBubble}`}>
                         {msg.text}
+                        <span className="block text-[8px] opacity-50 mt-1 text-right">{msg.time}</span>
                       </div>
                     )}
                   </div>
@@ -286,7 +302,7 @@ export default function ChatRoom() {
               <div ref={messagesEndRef} />
             </div>
 
-            {/* 💥 PREMIUM SLIDING DRAWER BOX (BINA ANY DIALOG/ALERT BOX POPUP) */}
+            {/* Premium Sliding Drawer Box */}
             <div className={`absolute bottom-[115px] left-0 right-0 h-28 bg-zinc-950/95 border-y border-white/10 backdrop-blur-md p-3 flex flex-col justify-center gap-2 transform transition-transform duration-300 ease-in-out z-40 ${
               showStickers ? "translate-y-0 opacity-100" : "translate-y-full opacity-0 pointer-events-none"
             }`}>
@@ -305,20 +321,31 @@ export default function ChatRoom() {
               </div>
             </div>
 
-            {/* Attachment Input Field Overlay */}
-            {showAttachInput && (
-              <form onSubmit={handleSendImageLink} className="absolute bottom-16 left-4 right-4 p-3 bg-zinc-950 border border-white/10 rounded-xl flex gap-2 shadow-2xl z-50">
-                <input type="url" value={attachUrl} onChange={(e) => setAttachUrl(e.target.value)} placeholder="Paste direct Image URL link..." className="flex-1 bg-white/5 border border-white/5 rounded-lg px-3 py-2 text-xs outline-none text-zinc-200" />
-                <button type="submit" className="px-4 py-2 bg-purple-600 rounded-lg text-xs font-black">Attach 🔗</button>
-              </form>
-            )}
+            {/* 📂 HIDDEN FILE MANAGER FIELD CLICK TARGET (FOR REAL GALLERY BROWSING) */}
+            <input 
+              type="file" 
+              ref={fileInputRef} 
+              onChange={handleImageBrowse} 
+              accept="image/*" 
+              className="hidden" 
+            />
 
             {/* Footer Toolbar */}
             <div className="px-3 py-1.5 bg-black/20 border-t border-white/5 flex items-center justify-between gap-2">
               <div className="flex gap-1 overflow-x-auto custom-scrollbar items-center">
+                
+                {/* 🔗 ATTACH BUTTON: NOW DIRECTLY OPENS LOCAL DISK MANAGER GALLERY */}
                 {isRegistered && (
-                  <button type="button" onClick={() => setShowAttachInput(!showAttachInput)} className="text-xs bg-zinc-900 border border-white/5 p-2 rounded-lg hover:text-purple-400 transition">🔗</button>
+                  <button 
+                    type="button" 
+                    onClick={() => fileInputRef.current.click()} 
+                    className="text-xs bg-zinc-900 border border-white/5 p-2 rounded-lg hover:text-purple-400 transition"
+                    title="Browse and Upload Image"
+                  >
+                    🔗
+                  </button>
                 )}
+
                 {QUICK_EMOJIS.map((em) => (
                   <button key={em} onClick={() => isRegistered && appendEmoji(em)} className={`text-sm p-1.5 rounded-lg hover:bg-white/5 transition ${!isRegistered && "opacity-20 pointer-events-none"}`}>{em}</button>
                 ))}
@@ -331,7 +358,6 @@ export default function ChatRoom() {
                   </button>
                 )}
 
-                {/* Dynamic Sticker Slide Toggle Button */}
                 <button
                   type="button"
                   onClick={() => isRegistered && setShowStickers(!showStickers)}
