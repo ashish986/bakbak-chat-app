@@ -60,7 +60,7 @@ export default function ChatRoom() {
   const [showStickers, setShowStickers] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
 
-  const fileInputRef = useRef(null); // 📂 Reference for hidden gallery input
+  const fileInputRef = useRef(null); 
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   const messagesEndRef = useRef(null);
@@ -122,13 +122,34 @@ export default function ChatRoom() {
       });
     };
 
+    // 🥾 🔴 NEW LISTENER: ADMIN BAN/KICK CODES STREAM RADAR
+    const handleAdminKickNotice = (data) => {
+      const myUsername = currentUser?.username || JSON.parse(localStorage.getItem("user"))?.username || "Guest";
+      if (data.targetUsername.toLowerCase() === myUsername.toLowerCase()) {
+        alert(data.message || "🚨 ACCESS REVOKED: You have been kicked out by the Admin!");
+        localStorage.removeItem("user");
+        localStorage.removeItem("token");
+        window.location.href = "/"; // Direct push out to home login
+      }
+    };
+
     globalSocket.removeAllListeners("receive_message");
     globalSocket.on("receive_message", handleIncomingMessage);
+
+    globalSocket.removeAllListeners("user_got_kicked");
+    globalSocket.on("user_got_kicked", handleAdminKickNotice);
 
     globalSocket.removeAllListeners("update_users_status");
     globalSocket.on("update_users_status", (updatedUsers) => {
       setUsersList(updatedUsers);
     });
+
+    return () => {
+      if (globalSocket) {
+        globalSocket.off("receive_message", handleIncomingMessage);
+        globalSocket.off("user_got_kicked", handleAdminKickNotice);
+      }
+    };
   }, [roomId]);
 
   const changeTheme = (themeKey) => {
@@ -177,24 +198,20 @@ export default function ChatRoom() {
     setInput((prev) => prev + emoji);
   };
 
-  // 📂 DIRECT LOCAL GALLERY IMAGE BROWSE HANDLER
   const handleImageBrowse = (e) => {
     const file = e.target.files[0];
     if (!file) return;
 
-    // Sirf images allow karenge
     if (!file.type.startsWith("image/")) {
       alert("❌ Please select an image file only (png, jpg, jpeg, webp)!");
       return;
     }
 
     const reader = new FileReader();
-    reader.readAsDataURL(file); // File ko instant Base64 code string mein badal dega
+    reader.readAsDataURL(file);
     reader.onloadend = () => {
-      transmitMessage(reader.result, { isImage: true }); // Base64 raw data stream send
+      transmitMessage(reader.result, { isImage: true }); 
     };
-    
-    // Input reset taaki same image dobara select ho sake
     e.target.value = null;
   };
 
@@ -242,7 +259,7 @@ export default function ChatRoom() {
           <div>
             <h1 className="text-xl font-black text-purple-400 uppercase">#{roomId} Room</h1>
             <p className="text-[11px] text-zinc-500 font-semibold mt-0.5">
-              {isRegistered ? "🌟 Premium Vibe Active ✅" : "👤 Guest Mode Locked 🔒"}
+              {isRegistered ? "🌟 Premium Vibe Active ✅" : "👤 Guest Mode Open (Media Locked 🔒)"}
             </p>
           </div>
           
@@ -270,8 +287,20 @@ export default function ChatRoom() {
             {/* Messages Feed Area */}
             <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
               {messages.map((msg, index) => {
-                const isMe = msg.sender === user?.username;
+                // System message check for custom admin slang notices
+                const isSystem = msg.isSystemNotice;
+                const isMe = msg.sender === user?.username && !isSystem;
                 const msgKey = msg.id || `idx-${index}`;
+
+                if (isSystem) {
+                  return (
+                    <div key={msgKey} className="w-full flex justify-center my-2">
+                      <div className="bg-red-950/40 border border-red-500/20 text-red-400 text-[11px] font-black tracking-wide px-4 py-2 rounded-xl uppercase animate-pulse shadow-md">
+                        {msg.text}
+                      </div>
+                    </div>
+                  );
+                }
 
                 return (
                   <div key={msgKey} className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}>
@@ -280,12 +309,12 @@ export default function ChatRoom() {
                     {/* DYNAMIC MEDIA RENDERING CORE */}
                     {msg.isSticker ? (
                       <div className="p-2 text-2xl font-black select-none animate-pulse">{msg.text}</div>
-                    ) : msg.isImage || msg.text.startsWith("data:image") || (msg.text.startsWith("http") && msg.text.match(/\.(jpeg|jpg|gif|png|webp)/i)) ? (
+                    ) : msg.isImage || (msg.text && msg.text.startsWith("data:image")) || (msg.text && msg.text.startsWith("http") && msg.text.match(/\.(jpeg|jpg|gif|png|webp)/i)) ? (
                       <div className="p-1 rounded-xl bg-zinc-900 border border-white/10 max-w-sm overflow-hidden shadow-xl">
                         <img src={msg.text} alt="Shared Clip" className="w-full max-h-60 object-cover rounded-lg" />
                         <span className="block text-[8px] text-white/40 px-1 mt-1 text-right">{msg.time}</span>
                       </div>
-                    ) : msg.isAudio || msg.text.startsWith("data:audio") ? (
+                    ) : msg.isAudio || (msg.text && msg.text.startsWith("data:audio")) ? (
                       <div className="p-2 rounded-2xl bg-zinc-900/90 border border-purple-500/20 max-w-xs flex flex-col shadow-md">
                         <audio src={msg.text} controls className="h-8 max-w-[240px] custom-audio-player" />
                         <span className="block text-[7px] text-purple-400/60 text-right pr-1 font-bold">{msg.time} 🎙️ Voice Note</span>
@@ -321,7 +350,7 @@ export default function ChatRoom() {
               </div>
             </div>
 
-            {/* 📂 HIDDEN FILE MANAGER FIELD CLICK TARGET (FOR REAL GALLERY BROWSING) */}
+            {/* Hidden image file trigger */}
             <input 
               type="file" 
               ref={fileInputRef} 
@@ -333,8 +362,6 @@ export default function ChatRoom() {
             {/* Footer Toolbar */}
             <div className="px-3 py-1.5 bg-black/20 border-t border-white/5 flex items-center justify-between gap-2">
               <div className="flex gap-1 overflow-x-auto custom-scrollbar items-center">
-                
-                {/* 🔗 ATTACH BUTTON: NOW DIRECTLY OPENS LOCAL DISK MANAGER GALLERY */}
                 {isRegistered && (
                   <button 
                     type="button" 
@@ -370,10 +397,21 @@ export default function ChatRoom() {
               </div>
             </div>
 
-            {/* Form Input Message */}
+            {/* 💬 FORM INPUT MESSAGE: REMOVED DISABLED ATTRIBUTE ENTIRELY */}
             <form onSubmit={sendMessageForm} className="p-3 bg-zinc-950/40 border-t border-white/5 flex gap-2 relative z-50">
-              <input type="text" value={input} onChange={(e) => setInput(e.target.value)} placeholder={isRegistered ? "Type message here..." : "Sign up to unlock custom themes, mic & attachments! 🔒"} className="flex-1 bg-white/[0.03] border border-white/5 rounded-xl px-4 py-3 text-xs font-semibold outline-none text-zinc-200" disabled={!isRegistered} />
-              <button type="submit" className="px-5 py-3 bg-gradient-to-r from-purple-600 to-orange-500 rounded-xl font-black text-xs text-white cursor-pointer" disabled={!isRegistered}>Send 🚀</button>
+              <input 
+                type="text" 
+                value={input} 
+                onChange={(e) => setInput(e.target.value)} 
+                placeholder={isRegistered ? "Type message here..." : "Type message here as Guest... (Media functions locked 🔒)"} 
+                className="flex-1 bg-white/[0.03] border border-white/5 rounded-xl px-4 py-3 text-xs font-semibold outline-none text-zinc-200" 
+              />
+              <button 
+                type="submit" 
+                className="px-5 py-3 bg-gradient-to-r from-purple-600 to-orange-500 rounded-xl font-black text-xs text-white cursor-pointer"
+              >
+                Send 🚀
+              </button>
             </form>
           </div>
 
