@@ -16,7 +16,7 @@ export default function Chat() {
   const roomId = "general"; 
 
   useEffect(() => {
-    // Local storage se user hydrate karo safely
+    // 1. Fetch current user from local storage safely
     const userJson = localStorage.getItem("user");
     let userObj = null;
     if (userJson) {
@@ -24,7 +24,7 @@ export default function Chat() {
       setCurrentUser(userObj);
     }
 
-    // 🔌 Singleton Socket Setup: Next.js fast-refresh double connections se bachaega
+    // 2. Singleton Socket Setup (Next.js Re-connection Guard)
     if (!socketRef.current) {
       socketRef.current = io("https://bakbak-backend-j1o6.onrender.com", {
         withCredentials: true,
@@ -34,29 +34,30 @@ export default function Chat() {
 
     const socket = socketRef.current;
 
-    // Room join pipeline execute karo
+    // Join room emit
     socket.emit("join_room", { room: roomId, user: userObj });
 
-    // 📩 Server se aane waale filtered messages ko handle karo
+    // 📩 Catch incoming filtered messages from server pipeline
     socket.off("receive_message");
     socket.on("receive_message", (data) => {
       setMessages((prev) => {
-        // Kisi bhi dynamic key id ko check karo (custom id, database _id, ya server timestamp)
-        const currentDataId = data.id || data._id || data.createdAt;
-        const exists = prev.some((msg) => (msg.id || msg._id || msg.createdAt) === currentDataId);
+        const incomingId = data.id || data._id || data.createdAt;
         
-        if (exists) return prev; // Agar same id ka message pehle se hai, toh state update block karo
+        // Strict de-duplication tracing loop
+        const exists = prev.some((msg) => (msg.id || msg._id || msg.createdAt) === incomingId);
+        if (exists) return prev; 
+        
         return [...prev, data];
       });
 
-      // Baki notification sound alert setup
+      // Sound notification logic
       const myId = userObj?._id || userObj?.id;
       const senderId = typeof data.sender === "object" ? (data.sender?._id || data.sender?.id) : data.sender;
 
       if (String(senderId) !== String(myId)) {
         const audio = new Audio("/ping.mp3");
         audio.volume = 0.4;
-        audio.play().catch((err) => console.log("Audio alert blocked:", err));
+        audio.play().catch((err) => console.log("Audio play deferred:", err));
 
         socket.emit("mark_as_read", { room: roomId, messageId: data.id || data._id || data.createdAt });
       }
@@ -81,7 +82,7 @@ export default function Chat() {
       setIsTyping(false);
     });
 
-    // Clean listeners on unmount
+    // Clean listeners on component cycle unmount
     return () => {
       if (socket) {
         socket.off("receive_message");
@@ -92,16 +93,17 @@ export default function Chat() {
     };
   }, []);
 
-  // 🚀 BULLETPROOF SEND MESSAGE FUNCTION
-  const sendMessage = () => {
+  // 🚀 CLEAN SEND MESSAGE INTERACTION
+  const sendMessage = (e) => {
+    if (e && e.preventDefault) e.preventDefault(); // Stop HTML default browser refresh reload
     if (!message.trim()) return;
 
     const myId = currentUser?._id || currentUser?.id;
-    // Strong cryptographic dynamic identifier for strict identification
-    const uniqueMsgId = `msg-${myId}-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+    // Multi-layered timestamp tracking hash key
+    const uniqueTrackingId = `msg-${myId}-${Date.now()}-${Math.floor(Math.random() * 99999)}`;
 
     const messageData = {
-      id: uniqueMsgId, 
+      id: uniqueTrackingId, 
       room: roomId,
       text: message.trim(), 
       status: "sent", 
@@ -112,13 +114,12 @@ export default function Chat() {
       }
     };
 
-    // 🌟 YAHAN BHI REPEAT SE BACHNE KE LIYE KOI LOCAL STATE PUSH (setMessages) NAHI KIYA HAI!
+    // 🌟 SEEDHA SERVER KO EMIT (Yahan setMessages push block ko strictly delete rakha hai!)
     if (socketRef.current) {
       socketRef.current.emit("send_message", messageData);
     }
     
     setMessage("");
-    
     if (socketRef.current) {
       socketRef.current.emit("stop_typing", { room: roomId });
     }
@@ -152,7 +153,7 @@ export default function Chat() {
           BakBak Room 💬
         </h1>
 
-        {/* Chat List Screen Frame */}
+        {/* Dynamic Chats List Output Frame */}
         <div className="flex-1 overflow-y-auto space-y-4 mb-4 pr-2 custom-scrollbar">
           {messages.map((msg, index) => {
             const myId = currentUser?._id || currentUser?.id;
@@ -168,8 +169,7 @@ export default function Chat() {
               }
             }
 
-            // Fallback rendering identification track key
-            const messageKey = msg.id || msg._id || `msg-index-key-${index}`;
+            const messageKey = msg.id || msg._id || `fallback-idx-${index}`;
 
             return (
               <div 
@@ -216,22 +216,22 @@ export default function Chat() {
           )}
         </div>
 
-        <div className="flex gap-4 bg-white/5 p-2 rounded-2xl border border-white/10 backdrop-blur-xl">
+        {/* Native Form Element Wrap Setup */}
+        <form onSubmit={sendMessage} className="flex gap-4 bg-white/5 p-2 rounded-2xl border border-white/10 backdrop-blur-xl">
           <input
             value={message}
             onChange={handleInputChange}
             placeholder="Type your bakbak here..."
             className="flex-1 p-4 rounded-xl bg-black/40 border border-white/5 outline-none focus:border-purple-500 text-white placeholder-zinc-500 transition-all"
-            onKeyDown={(e) => e.key === "Enter" && sendMessage()} 
           />
 
           <button
-            onClick={sendMessage}
+            type="submit"
             className="px-6 rounded-xl bg-gradient-to-r from-purple-600 to-orange-500 font-bold hover:scale-[1.02] active:scale-95 transition-all text-white shadow-md"
           >
             Send
           </button>
-        </div>
+        </form>
 
       </div>
     </div>
