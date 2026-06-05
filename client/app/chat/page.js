@@ -13,10 +13,10 @@ export default function Chat() {
   const typingTimeoutRef = useRef(null);
 
   const socketRef = useRef(null);
-  const roomId = "general"; 
+  const roomId = "general"; // Aapka jo bhi dynamic ya general room chal raha ho
 
   useEffect(() => {
-    // 1. Fetch current user from local storage safely
+    // Local storage se user load karo safely
     const userJson = localStorage.getItem("user");
     let userObj = null;
     if (userJson) {
@@ -24,44 +24,54 @@ export default function Chat() {
       setCurrentUser(userObj);
     }
 
-    // 2. Singleton Socket Setup (Next.js Re-connection Guard)
+    // 🔌 SINGLETON CONNECTION: Double socket instances pooling se bachaega
     if (!socketRef.current) {
       socketRef.current = io("https://bakbak-backend-j1o6.onrender.com", {
         withCredentials: true,
-        transports: ["websocket", "polling"]
+        transports: ["websocket", "polling"],
+        forceNew: false
       });
     }
 
     const socket = socketRef.current;
 
-    // Join room emit
+    // Join room pipeline trigger
     socket.emit("join_room", { room: roomId, user: userObj });
 
-    // 📩 Catch incoming filtered messages from server pipeline
-    socket.off("receive_message");
-    socket.on("receive_message", (data) => {
+    // 🔥 HIGH-STRICT DUPLICATE DROPPING RECEIVER
+    const handleIncomingMessage = (data) => {
       setMessages((prev) => {
+        // Multi-level dynamic key trace checks
         const incomingId = data.id || data._id || data.createdAt;
         
-        // Strict de-duplication tracing loop
-        const exists = prev.some((msg) => (msg.id || msg._id || msg.createdAt) === incomingId);
-        if (exists) return prev; 
+        // Agar same unique ID ka ya same exactly duplicate text-timestamp ka message array mein hai, toh use block kar do
+        const isDuplicate = prev.some((msg) => {
+          const existingId = msg.id || msg._id || msg.createdAt;
+          return String(existingId) === String(incomingId);
+        });
+
+        if (isDuplicate) {
+          return prev; // Kuch mat badlo, drop the duplicate packet!
+        }
         
         return [...prev, data];
       });
 
-      // Sound notification logic
+      // Sound notifications handler
       const myId = userObj?._id || userObj?.id;
       const senderId = typeof data.sender === "object" ? (data.sender?._id || data.sender?.id) : data.sender;
 
       if (String(senderId) !== String(myId)) {
         const audio = new Audio("/ping.mp3");
         audio.volume = 0.4;
-        audio.play().catch((err) => console.log("Audio play deferred:", err));
-
+        audio.play().catch((err) => console.log("Audio alert blocked:", err));
         socket.emit("mark_as_read", { room: roomId, messageId: data.id || data._id || data.createdAt });
       }
-    });
+    };
+
+    // 🌟 SUPER AGGRESIVE FLUSH: Naya listener lagane se pehle purane saare listeners ko destroy karo!
+    socket.off("receive_message");
+    socket.on("receive_message", handleIncomingMessage);
 
     socket.off("messages_read");
     socket.on("messages_read", () => {
@@ -82,28 +92,26 @@ export default function Chat() {
       setIsTyping(false);
     });
 
-    // Clean listeners on component cycle unmount
+    // Component unmount lifecycle par clean up call
     return () => {
-      if (socket) {
-        socket.off("receive_message");
-        socket.off("messages_read");
-        socket.off("user_typing");
-        socket.off("user_stop_typing");
-      }
+      socket.off("receive_message", handleIncomingMessage);
+      socket.off("messages_read");
+      socket.off("user_typing");
+      socket.off("user_stop_typing");
     };
   }, []);
 
-  // 🚀 CLEAN SEND MESSAGE INTERACTION
+  // 🚀 BULLETPROOF SENDER ENGINE
   const sendMessage = (e) => {
-    if (e && e.preventDefault) e.preventDefault(); // Stop HTML default browser refresh reload
+    if (e && e.preventDefault) e.preventDefault(); // Default page behavior submission reload roko
     if (!message.trim()) return;
 
     const myId = currentUser?._id || currentUser?.id;
-    // Multi-layered timestamp tracking hash key
-    const uniqueTrackingId = `msg-${myId}-${Date.now()}-${Math.floor(Math.random() * 99999)}`;
+    // Strong unique hash identity tag
+    const uniqueMsgId = `msg-${myId}-${Date.now()}-${Math.floor(Math.random() * 99999)}`;
 
     const messageData = {
-      id: uniqueTrackingId, 
+      id: uniqueMsgId, 
       room: roomId,
       text: message.trim(), 
       status: "sent", 
@@ -114,7 +122,7 @@ export default function Chat() {
       }
     };
 
-    // 🌟 SEEDHA SERVER KO EMIT (Yahan setMessages push block ko strictly delete rakha hai!)
+    // 🌟 DIRECT EMIT: Frontend array pe locally kuch push nahi hoga, strictly wait for backend return.
     if (socketRef.current) {
       socketRef.current.emit("send_message", messageData);
     }
@@ -153,7 +161,7 @@ export default function Chat() {
           BakBak Room 💬
         </h1>
 
-        {/* Dynamic Chats List Output Frame */}
+        {/* Chats Interface Container Frame */}
         <div className="flex-1 overflow-y-auto space-y-4 mb-4 pr-2 custom-scrollbar">
           {messages.map((msg, index) => {
             const myId = currentUser?._id || currentUser?.id;
@@ -169,11 +177,11 @@ export default function Chat() {
               }
             }
 
-            const messageKey = msg.id || msg._id || `fallback-idx-${index}`;
+            const renderKey = msg.id || msg._id || `msg-key-${index}`;
 
             return (
               <div 
-                key={messageKey} 
+                key={renderKey} 
                 className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}
               >
                 {displayName && (
@@ -216,7 +224,7 @@ export default function Chat() {
           )}
         </div>
 
-        {/* Native Form Element Wrap Setup */}
+        {/* Pure HTML Form Element Binding */}
         <form onSubmit={sendMessage} className="flex gap-4 bg-white/5 p-2 rounded-2xl border border-white/10 backdrop-blur-xl">
           <input
             value={message}
