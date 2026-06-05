@@ -7,14 +7,16 @@ import Navbar from "../../../components/Navbar";
 
 const BACKEND_URL = "https://bakbak-backend-j1o6.onrender.com";
 
+// 🔌 GLOBAL INITIALIZATION: React lifecycle se baahar taaki memory leak na ho
+let globalSocket = null;
+
 export default function ChatRoom() {
   const { id: roomId } = useParams();
   const [user, setUser] = useState(null);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [usersList, setUsersList] = useState([]); 
-  const [blockedUsers, setBlockedUsers] = useState([]); // 🚫 Block list maintain karne ke liye state
-  const socketRef = useRef(null);
+  const [blockedUsers, setBlockedUsers] = useState([]); 
   const messagesEndRef = useRef(null);
 
   const scrollToBottom = () => {
@@ -34,33 +36,59 @@ export default function ChatRoom() {
     const currentUser = JSON.parse(savedUser);
     setUser(currentUser);
 
-    // 🔒 LocalStorage se purani block list fetch karo (safari/security safeguard)
+    // LocalStorage se blocks fetch karo safely
     const savedBlocks = localStorage.getItem(`blocks_${currentUser.username}`);
     if (savedBlocks) {
       setBlockedUsers(JSON.parse(savedBlocks));
     }
 
-    socketRef.current = io(BACKEND_URL, { transports: ["websocket"] });
+    // Singleton socket instance binding
+    if (!globalSocket) {
+      globalSocket = io(BACKEND_URL, { 
+        transports: ["websocket", "polling"],
+        withCredentials: true,
+        autoConnect: true
+      });
+    }
 
-    socketRef.current.emit("join_room", { room: roomId, user: currentUser });
+    // Sync dynamic active room connection handshake
+    globalSocket.emit("join_room", { room: roomId, user: currentUser });
 
-    // 📩 Message Receive Handling
-    socketRef.current.on("receive_message", (data) => {
-      // 🚫 Dynamic Blocking Check on Receiver's End
-      // Agar bhejti wala user is receiver ki block list me hai, toh message drop kar do
+    // 📩 SINGLE IMMUTABLE RECEIVER FUNCTION
+    const handleIncomingMessage = (data) => {
+      // Receiver block system check
       const activeBlocks = JSON.parse(localStorage.getItem(`blocks_${currentUser.username}`) || "[]");
-      if (data.isWhisper && activeBlocks.includes(data.sender)) {
-        return; // System drop: Blocked user ka whisper handle nahi hoga
+      if (activeBlocks.includes(data.sender)) {
+        return; // Drop packets from blocked users immediately
       }
-      setMessages((prev) => [...prev, data]);
-    });
 
-    socketRef.current.on("update_users_status", (updatedUsers) => {
+      setMessages((prev) => {
+        // Multi-layered unique mapping check using randomized hashes/timestamps
+        const incomingId = data.id || `${data.sender}-${data.time}-${data.text}`;
+        const exists = prev.some((msg) => {
+          const existingId = msg.id || `${msg.sender}-${msg.time}-${msg.text}`;
+          return String(existingId) === String(incomingId);
+        });
+
+        if (exists) return prev; // Avoid push to local array if duplicate
+        return [...prev, data];
+      });
+    };
+
+    // 🌟 RE-SUBSCRIPTION FORCE FLUSH (Deletes older listener loops instantly)
+    globalSocket.removeAllListeners("receive_message");
+    globalSocket.on("receive_message", handleIncomingMessage);
+
+    globalSocket.removeAllListeners("update_users_status");
+    globalSocket.on("update_users_status", (updatedUsers) => {
       setUsersList(updatedUsers);
     });
 
     return () => {
-      if (socketRef.current) socketRef.current.disconnect();
+      // Cleanup custom sub listeners on tab lifecycle shift
+      if (globalSocket) {
+        globalSocket.off("receive_message", handleIncomingMessage);
+      }
     };
   }, [roomId]);
 
@@ -81,47 +109,50 @@ export default function ChatRoom() {
     localStorage.setItem(`blocks_${user.username}`, JSON.stringify(updatedBlocks));
   };
 
-  // ✉️ Send Message Handler (With Blocking System Check)
+  // ✉️ Send Message Handler
   const sendMessage = (e) => {
     e.preventDefault();
     if (!input.trim() || !user) return;
 
+    // Unique identification token string generate karna mandatory hai duplication kill karne ke liye
+    const uniqueHashId = `msg-${user.username}-${Date.now()}-${Math.floor(Math.random() * 9999)}`;
+
     let msgData = {
+      id: uniqueHashId,
       room: roomId,
       sender: user.username,
-      text: input,
+      text: input.trim(),
       isWhisper: false,
       whisperTo: null,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
-    // 🕵️‍♂️ Parse Whisper Command (/w @username message)
+    // Parse Whisper Command (/w @username message)
     if (input.startsWith("/w ")) {
       const match = input.match(/^\/w\s+@([^\s]+)\s+(.*)$/);
       if (match) {
         const targetUsername = match[1];
         const secretText = match[2];
 
-        // 🛑 Rule 1: Apni side se check karo ki tumne use block toh nahi kiya
         if (blockedUsers.includes(targetUsername)) {
           alert("Bhai, tumne is bande ko block kiya hua hai. Pehle unblock karo! 🧐");
           return;
         }
 
-        msgData.text = secretText;
+        msgData.text = secretText.trim();
         msgData.isWhisper = true;
         msgData.whisperTo = targetUsername;
       }
     }
 
-    // Emit message to backend socket
-    socketRef.current.emit("send_message", msgData);
+    // 🌟 STRICT EMIT ONLY: (Yahan local push array code strictly delete kar diya hai!)
+    if (globalSocket && globalSocket.connected) {
+      globalSocket.emit("send_message", msgData);
+    }
     
-    setMessages((prev) => [...prev, msgData]);
     setInput("");
   };
 
-  // Whisper tag trigger helper
   const handleUserClick = (targetUsername) => {
     if (targetUsername === user?.username) return;
     
@@ -143,7 +174,7 @@ export default function ChatRoom() {
             <h1 className="text-xl font-black text-purple-400 uppercase">#{roomId} Room</h1>
             <p className="text-[11px] text-zinc-500 font-semibold mt-0.5">💡 Click user to tag/whisper | Use block option to instantly stop private mentions!</p>
           </div>
-          <button onClick={() => window.location.href = "/room"} className="text-xs bg-zinc-800 text-zinc-300 font-bold px-3 py-1.5 rounded-lg transition">
+          <button onClick={() => window.location.href = "/room"} className="text-xs bg-zinc-800 text-zinc-300 font-bold px-3 py-1.5 rounded-lg transition hover:bg-zinc-700">
             ← Lobby
           </button>
         </div>
@@ -158,25 +189,22 @@ export default function ChatRoom() {
               {messages.map((msg, index) => {
                 const isMe = msg.sender === user?.username;
                 
-                // 🔒 Strict Whisper Visibility & Block Filter
                 if (msg.isWhisper) {
                   const amITarget = msg.whisperTo === user?.username;
-                  
-                  // Agar main sender ya receiver nahi hu, toh hide karo
                   if (!isMe && !amITarget) return null;
-                  
-                  // Rule 2: Agar message mujhe aaya hai par bhejti wala meri block list me hai, toh display mat karo
                   if (amITarget && blockedUsers.includes(msg.sender)) return null;
                 }
 
+                const msgKey = msg.id || `idx-${index}`;
+
                 return (
-                  <div key={index} className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}>
+                  <div key={msgKey} className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}>
                     <div className="flex items-center gap-1.5 mb-0.5 px-1">
                       <span 
                         onClick={() => handleUserClick(msg.sender)}
                         className="text-[10px] text-zinc-500 font-bold cursor-pointer hover:text-purple-400 hover:underline"
                       >
-                        {msg.sender}
+                        {msg.sender} {isMe && "(You)"}
                       </span>
                       {msg.isWhisper && (
                         <span className="text-[9px] bg-red-500/10 text-red-400 border border-red-500/20 px-1 rounded font-black uppercase">
@@ -185,7 +213,7 @@ export default function ChatRoom() {
                       )}
                     </div>
 
-                    <div className={`p-3 rounded-2xl max-w-md break-words text-xs font-semibold ${
+                    <div className={`p-3 rounded-2xl max-w-md break-words text-xs font-semibold shadow-md ${
                       msg.isWhisper 
                         ? "bg-gradient-to-br from-zinc-900 to-red-950/40 border border-red-500/30 text-red-200" 
                         : isMe 
@@ -210,7 +238,7 @@ export default function ChatRoom() {
                 placeholder="Message... (or click user to whisper)" 
                 className="flex-1 bg-white/[0.03] border border-white/5 rounded-xl px-4 py-3 text-xs font-semibold outline-none text-zinc-200 focus:border-purple-500/40" 
               />
-              <button type="submit" className="px-5 py-3 bg-gradient-to-r from-purple-600 to-orange-500 rounded-xl font-black text-xs text-white cursor-pointer">
+              <button type="submit" className="px-5 py-3 bg-gradient-to-r from-purple-600 to-orange-500 rounded-xl font-black text-xs text-white cursor-pointer hover:opacity-90 active:scale-95 transition-all">
                 Send 🚀
               </button>
             </form>
@@ -226,7 +254,7 @@ export default function ChatRoom() {
                 const isBlocked = blockedUsers.includes(u.username);
                 return (
                   <div 
-                    key={u._id}
+                    key={u._id || u.username}
                     className="p-2.5 rounded-xl bg-white/[0.01] border border-white/5 flex justify-between items-center transition group"
                   >
                     <div 
