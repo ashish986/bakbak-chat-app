@@ -44,7 +44,7 @@ export default function ChatRoom() {
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   const messagesEndRef = useRef(null);
-  const audioNotificationRef = useRef(null); // Sound Ref
+  const audioNotificationRef = useRef(null);
   const theme = THEMES[currentTheme] || THEMES.midnight;
 
   const scrollToBottom = () => {
@@ -55,7 +55,6 @@ export default function ChatRoom() {
     scrollToBottom();
   }, [messages]);
 
-  // Request Notification Permission on Mount
   useEffect(() => {
     if (typeof window !== "undefined" && "Notification" in window) {
       if (Notification.permission !== "granted" && Notification.permission !== "denied") {
@@ -64,16 +63,14 @@ export default function ChatRoom() {
     }
   }, []);
 
-  // Handle Tab Title Alerts when user is away
   useEffect(() => {
     if (unreadCount > 0) {
-      document.title = `(${unreadCount}) New Message | #${roomId}`;
+      document.title = `HexaAlert (${unreadCount}) | #${roomId}`;
     } else {
       document.title = `BakBak - #${roomId}`;
     }
   }, [unreadCount, roomId]);
 
-  // Reset unread count when user focuses the tab
   useEffect(() => {
     const handleFocus = () => setUnreadCount(0);
     window.addEventListener("focus", handleFocus);
@@ -125,21 +122,30 @@ export default function ChatRoom() {
         const exists = prev.some((msg) => (msg.id || `${msg.sender}-${msg.time}-${msg.text}`) === incomingId);
         if (exists) return prev;
 
-        // 🔔 ALERT TRIGGER LOGIC
+        // 🔒 Whisper Check: Agar whisper message hai aur mere liye nahi hai, toh discard karo
+        if (data.isWhisper) {
+          const myName = currentUser?.username?.toLowerCase();
+          const senderName = data.sender?.toLowerCase();
+          const targetName = data.whisperTo?.toLowerCase();
+          
+          if (targetName !== myName && senderName !== myName) {
+            return prev; // Mujhe nahi dikhna chahiye
+          }
+        }
+
+        // 🔔 Alerts Trigger
         if (data.sender !== currentUser?.username) {
-          // 1. Play Sound Effect
           if (audioNotificationRef.current && soundEnabled) {
-            audioNotificationRef.current.play().catch(err => console.log("Sound play blocked:", err));
+            audioNotificationRef.current.play().catch(err => console.log("Sound error:", err));
           }
 
-          // 2. Tab unread tracking & Push Notification if tab hidden
           if (document.hidden) {
             setUnreadCount((c) => c + 1);
-            
             if ("Notification" in window && Notification.permission === "granted") {
-              new Notification(`New message from ${data.sender}`, {
+              const notifTitle = data.isWhisper ? `🤫 Whisper from ${data.sender}` : `Message from ${data.sender}`;
+              new Notification(notifTitle, {
                 body: data.isSticker ? "🎭 Sent a sticker" : data.isImage ? "🖼️ Sent an image" : data.isAudio ? "🎙️ Voice note" : data.text,
-                icon: "/favicon.ico" // change to your logo if needed
+                icon: "/favicon.ico"
               });
             }
           }
@@ -183,17 +189,32 @@ export default function ChatRoom() {
     localStorage.setItem(`theme_${roomId}`, themeKey);
   };
 
+  // 📝 Message Dispatcher with Whisper Parsing Engine
   const transmitMessage = (textToSend, extraProps = {}) => {
     if (!user) return;
     const uniqueHashId = `msg-${user.username}-${Date.now()}-${Math.floor(Math.random() * 9999)}`;
+
+    let isWhisper = false;
+    let whisperTo = null;
+    let finalCleanText = textToSend;
+
+    // `/whisper targetUser actual message` logic
+    if (textToSend.startsWith("/whisper ")) {
+      const parts = textToSend.split(" ");
+      if (parts.length >= 3) {
+        isWhisper = true;
+        whisperTo = parts[1]; // target username
+        finalCleanText = parts.slice(2).join(" "); // filter out command & user
+      }
+    }
 
     let msgData = {
       id: uniqueHashId,
       room: roomId,
       sender: user.username,
-      text: textToSend,
-      isWhisper: false,
-      whisperTo: null,
+      text: finalCleanText,
+      isWhisper: isWhisper,
+      whisperTo: whisperTo,
       isSticker: false,
       isImage: false,
       isAudio: false,
@@ -221,6 +242,12 @@ export default function ChatRoom() {
 
   const appendEmoji = (emoji) => {
     setInput((prev) => prev + emoji);
+  };
+
+  // Quick Action: Click username on sidebar to autofill whisper command
+  const initiateWhisperPlaceholder = (clickedUsername) => {
+    if (clickedUsername === user?.username) return;
+    setInput(`/whisper ${clickedUsername} `);
   };
 
   const handleImageBrowse = (e) => {
@@ -272,12 +299,11 @@ export default function ChatRoom() {
   return (
     <>
       <Navbar />
-      {/* Invisible Notification Sound Player */}
       <audio ref={audioNotificationRef} src="https://assets.mixkit.co/active_storage/sfx/2357/2357-84.wav" preload="auto" />
 
       <div className={`min-h-screen ${theme.bg} text-white pt-24 px-4 pb-4 flex flex-col max-w-7xl mx-auto transition-all duration-500 overflow-hidden`}>
         
-        {/* Room Header */}
+        {/* Header Section */}
         <div className="mb-4 p-4 rounded-xl bg-white/[0.02] border border-white/5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 backdrop-blur-md">
           <div>
             <h1 className="text-xl font-black text-purple-400 uppercase">#{roomId} Room</h1>
@@ -287,7 +313,6 @@ export default function ChatRoom() {
           </div>
           
           <div className="flex items-center gap-3">
-            {/* 🔊 SOUND TOGGLE CONTROLLER */}
             <button 
               onClick={() => setSoundEnabled(!soundEnabled)}
               className={`px-3 py-1.5 text-[11px] font-bold rounded-xl border transition-all ${
@@ -313,11 +338,11 @@ export default function ChatRoom() {
           </div>
         </div>
 
-        {/* Chat Grid */}
+        {/* Workspace Panels */}
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 flex-1 h-[70vh] relative">
           <div className={`lg:col-span-3 ${theme.chatBg} border border-white/5 rounded-2xl flex flex-col justify-between overflow-hidden relative backdrop-blur-sm`}>
             
-            {/* Feed */}
+            {/* Message Feed Canvas */}
             <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
               {messages.map((msg, index) => {
                 const isSystem = msg.isSystemNotice;
@@ -336,7 +361,17 @@ export default function ChatRoom() {
 
                 return (
                   <div key={msgKey} className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}>
-                    <span className="text-[10px] text-zinc-500 font-bold mb-0.5 px-1">{msg.sender}</span>
+                    
+                    {/* Dynamic Label for Whisper vs Standard messages */}
+                    <div className="flex items-center gap-1 mb-0.5 px-1">
+                      <span className="text-[10px] text-zinc-500 font-bold">{msg.sender}</span>
+                      {msg.isWhisper && (
+                        <span className="text-[8px] bg-red-500/20 text-red-400 font-extrabold px-1.5 py-0.2 rounded border border-red-500/30 uppercase tracking-wider animate-pulse">
+                          🤫 Whisper to {msg.whisperTo}
+                        </span>
+                      )}
+                    </div>
+
                     {msg.isSticker ? (
                       <div className="p-2 text-2xl font-black select-none animate-pulse">{msg.text}</div>
                     ) : msg.isImage || (msg.text && msg.text.startsWith("data:image")) || (msg.text && msg.text.startsWith("http") && msg.text.match(/\.(jpeg|jpg|gif|png|webp)/i)) ? (
@@ -350,7 +385,9 @@ export default function ChatRoom() {
                         <span className="block text-[7px] text-purple-400/60 text-right pr-1 font-bold">{msg.time} 🎙️ Voice Note</span>
                       </div>
                     ) : (
-                      <div className={`p-3 rounded-2xl max-w-md break-words text-xs font-semibold shadow-md ${isMe ? theme.myBubble : theme.otherBubble}`}>
+                      <div className={`p-3 rounded-2xl max-w-md break-words text-xs font-semibold shadow-md ${
+                        msg.isWhisper ? "bg-gradient-to-br from-zinc-900 to-red-950/40 border border-red-500/30 text-zinc-200" : isMe ? theme.myBubble : theme.otherBubble
+                      }`}>
                         {msg.text}
                         <span className="block text-[8px] opacity-50 mt-1 text-right">{msg.time}</span>
                       </div>
@@ -361,7 +398,7 @@ export default function ChatRoom() {
               <div ref={messagesEndRef} />
             </div>
 
-            {/* Sticker Drawer */}
+            {/* Sticker Panel overlay */}
             <div className={`absolute bottom-[115px] left-0 right-0 h-28 bg-zinc-950/95 border-y border-white/10 backdrop-blur-md p-3 flex flex-col justify-center gap-2 transform transition-transform duration-300 ease-in-out z-40 ${
               showStickers ? "translate-y-0 opacity-100" : "translate-y-full opacity-0 pointer-events-none"
             }`}>
@@ -378,7 +415,7 @@ export default function ChatRoom() {
 
             <input type="file" ref={fileInputRef} onChange={handleImageBrowse} accept="image/*" className="hidden" />
 
-            {/* Toolbar */}
+            {/* Quick Actions Action bar */}
             <div className="px-3 py-1.5 bg-black/20 border-t border-white/5 flex items-center justify-between gap-2">
               <div className="flex gap-1 overflow-x-auto custom-scrollbar items-center">
                 {isRegistered && (
@@ -399,13 +436,13 @@ export default function ChatRoom() {
               </div>
             </div>
 
-            {/* Input Form */}
+            {/* Chat Interactive Input Form */}
             <form onSubmit={sendMessageForm} className="p-3 bg-zinc-950/40 border-t border-white/5 flex gap-2 relative z-50">
               <input 
                 type="text" 
                 value={input} 
                 onChange={(e) => setInput(e.target.value)} 
-                placeholder={isRegistered ? "Type message here..." : "Type message here as Guest... (Media functions locked 🔒)"} 
+                placeholder={isRegistered ? "Type message... Tip: Use '/whisper user msg' for secret chat 🤫" : "Type message here as Guest... (Media functions locked 🔒)"} 
                 className="flex-1 bg-white/[0.03] border border-white/5 rounded-xl px-4 py-3 text-xs font-semibold outline-none text-zinc-200" 
               />
               <button type="submit" className="px-5 py-3 bg-gradient-to-r from-purple-600 to-orange-500 rounded-xl font-black text-xs text-white cursor-pointer active:scale-95 transition-transform">Send 🚀</button>
@@ -414,11 +451,20 @@ export default function ChatRoom() {
 
           {/* Directory Sidebar */}
           <div className="lg:col-span-1 bg-white/[0.02] border border-white/5 rounded-2xl p-4 flex flex-col backdrop-blur-md">
-            <div className="mb-3 pb-2 border-b border-white/5"><h2 className="text-xs font-black text-zinc-400 uppercase">👥 Active Room</h2></div>
+            <div className="mb-3 pb-2 border-b border-white/5">
+              <h2 className="text-xs font-black text-zinc-400 uppercase">👥 Active Users</h2>
+              <p className="text-[9px] text-zinc-600 font-semibold mt-0.5">Tip: Click user to secret-whisper</p>
+            </div>
             <div className="flex-1 overflow-y-auto space-y-2 custom-scrollbar">
               {usersList.map((u, idx) => (
-                <div key={u._id || u.username || idx} className="p-2.5 rounded-xl bg-white/[0.01] border border-white/5 flex items-center gap-2">
-                  <span className="text-[12px] text-green-500">●</span> <span className="text-xs font-bold text-zinc-400 truncate">{u.username}</span>
+                <div 
+                  key={u._id || u.username || idx} 
+                  onClick={() => initiateWhisperPlaceholder(u.username)}
+                  className="p-2.5 rounded-xl bg-white/[0.01] border border-white/5 flex items-center gap-2 cursor-pointer hover:bg-white/[0.04] transition-all group"
+                  title={`Click to whisper ${u.username}`}
+                >
+                  <span className="text-[12px] text-green-500 group-hover:animate-ping">●</span> 
+                  <span className="text-xs font-bold text-zinc-400 truncate group-hover:text-purple-400 transition-colors">{u.username}</span>
                 </div>
               ))}
             </div>
