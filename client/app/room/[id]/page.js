@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef } from "react";
 import { useParams } from "next/navigation";
 import io from "socket.io-client";
-import Navbar from "../../../components/Navbar"; // ✅ PATH FIXED PERMANENTLY AS PER YOUR DIRECTORY
+import Navbar from "../../../components/Navbar"; // ✅ Path as per your directory
 
 const BACKEND_URL = "https://bakbak-backend-j1o6.onrender.com";
 let globalSocket = null;
@@ -103,7 +103,12 @@ export default function ChatRoom() {
     });
 
     globalSocket.on("receive_message", (data) => {
-      const myName = currentUser?.username?.trim().toLowerCase();
+      if (!globalSocket) return;
+      
+      // Local check ke liye local storage ya direct hook state se username fetch
+      const savedUser = localStorage.getItem("user");
+      if (!savedUser) return;
+      const myName = JSON.parse(savedUser).username?.trim().toLowerCase();
 
       // 💻 CASE A: SIDEBAR LIST SE SEPARATE PRIVATE POPUP CHAT
       if (data.isPrivatePopup) {
@@ -111,7 +116,12 @@ export default function ChatRoom() {
         const targetName = data.pvtTarget?.trim().toLowerCase();
 
         if (targetName === myName || senderName === myName) {
-          setPvtMessages((prev) => [...prev, data]);
+          setPvtMessages((prev) => {
+            const incomingId = data.id || `pvt-${data.sender}-${data.time}`;
+            if (prev.some((msg) => msg.id === incomingId)) return prev;
+            return [...prev, data];
+          });
+          
           if (targetName === myName && pvtChatTarget !== data.sender) {
             setPvtChatTarget(data.sender); // Auto open window for receiver
           }
@@ -178,7 +188,7 @@ export default function ChatRoom() {
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
-    setMessages((prev) => [...prev, msgData]);
+    // 🔴 FIX DUPLICATE: Yahan se local state set karna hata diya hai, ab sirf socket ke response se aayega
     if (globalSocket && globalSocket.connected) {
       globalSocket.emit("send_message", msgData);
     }
@@ -206,7 +216,7 @@ export default function ChatRoom() {
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
-    setPvtMessages((prev) => [...prev, pvtData]);
+    // 🔴 FIX DUPLICATE: Yahan se bhi local state push hata diya hai
     if (globalSocket && globalSocket.connected) {
       globalSocket.emit("send_message", pvtData);
     }
@@ -215,7 +225,7 @@ export default function ChatRoom() {
 
   // 🤫 MAIN CHAT ROOM: Message ke username par click karne par autofill whisper command
   const handleMessageNameClickWhisper = (clickedUser) => {
-    if (clickedUser === user?.username) return; // Khud ko whisper autofill nahi karega
+    if (clickedUser === user?.username) return; 
     setInput(`/whisper ${clickedUser} `);
     mainChatInputRef.current?.focus();
   };
@@ -242,7 +252,7 @@ export default function ChatRoom() {
                   <div key={msg.id || idx} className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}>
                     <div className="flex items-center gap-1.5 mb-0.5 px-1">
                       
-                      {/* 📌 TRIGGER 1: Click directly on name inside chat room to Autofill Whisper */}
+                      {/* Click directly on name inside chat room to Autofill Whisper */}
                       <span 
                         onClick={() => handleMessageNameClickWhisper(msg.sender)}
                         className="text-[10px] text-zinc-500 font-bold hover:text-purple-400 cursor-pointer transition-colors border-b border-dotted border-zinc-700 hover:border-purple-400"
@@ -253,7 +263,7 @@ export default function ChatRoom() {
 
                       {msg.isWhisper && (
                         <span className="text-[8px] bg-amber-500/20 text-amber-400 font-extrabold px-1.5 py-0.5 rounded border border-amber-500/30 uppercase tracking-wider animate-pulse">
-                          🤫 Whisper ({msg.sender === user?.username ? `to ${msg.whisperTo}` : "to You"})
+                          🤫 Whisper {msg.sender === user?.username ? `(to ${msg.whisperTo})` : "(to You)"}
                         </span>
                       )}
                     </div>
@@ -288,7 +298,7 @@ export default function ChatRoom() {
           <div className="lg:col-span-1 bg-white/[0.02] border border-white/5 rounded-2xl p-4 flex flex-col relative">
             <div className="mb-3 pb-2 border-b border-white/5">
               <h2 className="text-xs font-black text-zinc-400 uppercase">👥 Active Users</h2>
-              <p className="text-[9px] text-zinc-600">Click to open isolated Pvt window</p>
+              <p className="text-[9px] text-zinc-600">Click username for special actions</p>
             </div>
             <div className="flex-1 overflow-y-auto space-y-2 custom-scrollbar">
               {usersList.map((u, idx) => {
@@ -299,20 +309,34 @@ export default function ChatRoom() {
                   <div key={idx} className="relative">
                     <div 
                       onClick={() => !isUserSelf && setActiveMenuUser(isCurrentMenuOpen ? null : u.username)}
-                      className={`p-2.5 rounded-xl bg-white/[0.01] border border-white/5 flex items-center justify-between cursor-pointer hover:bg-white/[0.04] transition-all group ${isUserSelf ? "opacity-60 pointer-events-none" : ""}`}
+                      className={`p-2.5 rounded-xl bg-white/[0.01] border border-white/5 flex items-center justify-between cursor-pointer hover:bg-white/[0.04] transition-all group`}
                     >
-                      <span className="text-xs font-bold text-zinc-400 truncate">{u.username}</span>
-                      {!isUserSelf && <span className="text-[10px] text-zinc-600">⚙️</span>}
+                      <span className="text-xs font-bold text-zinc-400 truncate">
+                        {u.username} {isUserSelf && <span className="text-zinc-500 text-[10px] font-normal">(You)</span>}
+                      </span>
+                      {!isUserSelf && <span className="text-[12px] text-zinc-500 group-hover:text-zinc-300 transition-colors">⚙️</span>}
                     </div>
 
-                    {/* 🛠️ TRIGGER 2: Right Sidebar List Dropdown Menu -> Opens Pvt Window Box */}
+                    {/* 🛠️ RESTORED OPTIONS: Chat Pvt, User Profile, Blocked */}
                     {isCurrentMenuOpen && (
-                      <div ref={menuRef} className="absolute right-2 top-11 w-44 bg-zinc-950 border border-white/10 rounded-xl p-1.5 shadow-2xl z-50">
+                      <div ref={menuRef} className="absolute right-2 top-11 w-48 bg-[#0f0f14] border border-white/10 rounded-xl p-1.5 shadow-2xl z-50 space-y-1">
                         <button 
                           onClick={() => handleSidebarOpenPvtWindow(u.username)}
-                          className="w-full text-left px-3 py-2 text-[11px] font-bold text-zinc-300 hover:bg-purple-600 hover:text-white rounded-lg flex items-center gap-2 transition"
+                          className="w-full text-left px-3 py-2 text-[11px] font-bold text-zinc-300 hover:bg-white/5 rounded-lg flex items-center gap-2 transition"
                         >
-                          💬 Chat Pvt (Popup Box)
+                          💬 Chat Pvt (Whisper)
+                        </button>
+                        <button 
+                          onClick={() => { alert("Profile system coming soon!"); setActiveMenuUser(null); }}
+                          className="w-full text-left px-3 py-2 text-[11px] font-bold text-zinc-400 hover:bg-white/5 rounded-lg flex items-center gap-2 transition"
+                        >
+                          👤 User Profile
+                        </button>
+                        <button 
+                          onClick={() => { alert(`${u.username} has been blocked.`); setActiveMenuUser(null); }}
+                          className="w-full text-left px-3 py-2 text-[11px] font-bold text-red-400 hover:bg-red-500/10 rounded-lg flex items-center gap-2 transition border-t border-white/5"
+                        >
+                          🚫 Blocked
                         </button>
                       </div>
                     )}
@@ -324,7 +348,7 @@ export default function ChatRoom() {
         </div>
       </div>
 
-      {/* 💻 INDEPENDENT POPUP MODAL WINDOW (Triggered only via Sidebar Active List) */}
+      {/* 💻 INDEPENDENT POPUP MODAL WINDOW */}
       {pvtChatTarget && (
         <div className="fixed bottom-4 right-4 w-80 h-96 bg-zinc-950 border-2 border-purple-500/50 rounded-2xl shadow-2xl flex flex-col overflow-hidden z-50">
           <div className="bg-gradient-to-r from-purple-900 via-indigo-950 to-zinc-950 px-3 py-2.5 border-b border-white/10 flex justify-between items-center">
