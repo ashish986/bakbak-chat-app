@@ -74,7 +74,7 @@ app.get("/", (req, res) => {
   res.json({ app: "BakBak API", status: "Running" });
 });
 
-// Active Users State (Added violation tracking keys)
+// Active Users State
 let activeUsers = {}; 
 
 // ========================================================
@@ -117,7 +117,6 @@ app.get("/api/admin/dashboard-stats", async (req, res) => {
       });
     }
 
-    // Send successful data packet to admin page (Including live violations)
     res.json({
       status: "Success",
       metrics: {
@@ -153,7 +152,6 @@ io.on("connection", (socket) => {
     console.log(`User joined room: ${roomId}`);
 
     if (userData && userData.username) {
-      // Default structure setup with abuse/link tracking state
       activeUsers[socket.id] = {
         socketId: socket.id, 
         _id: userData._id || userData.id || socket.id,
@@ -168,7 +166,7 @@ io.on("connection", (socket) => {
     io.to(roomId).emit("update_online_count", clientCount);
     io.emit("update_users_status", Object.values(activeUsers));
 
-    // 🕒 📑 DATABASE ENGINE: Load Past 50 Messages on Join
+    // DATABASE ENGINE: History Fetch
     try {
       const oldMessages = await Message.find({ room: String(roomId) })
                                        .sort({ createdAt: 1 }) 
@@ -195,36 +193,29 @@ io.on("connection", (socket) => {
       });
       
       socket.emit("chat_history", historyData);
-      console.log(`📜 DB Connect Success: Sent ${historyData.length} messages history to user: ${socket.id}`);
     } catch (err) {
       console.error("❌ MongoDB history fetch failed:", err.message);
     }
   });
 
-  // ⚡ 2. SECURE SEND MESSAGE ENGINE (AUDIO & MEDIA EXTENSION)
+  // ⚡ 2. SECURE BROADCAST CHAT MESSAGE
   socket.on("send_message", async (data) => {
     const targetRoom = data.room || data.roomId;
     let cleanText = data.text;
     const senderName = String(data.sender || "Guest");
 
     if ((data.isSticker || data.isImage || data.isAudio) && senderName.toLowerCase().startsWith("guest")) {
-      console.log(`🚫 SECURITY GUARD: Guest [${senderName}] tried to bypass and send media. BLOCKED!`);
       return; 
     }
 
-    // 🔗 DETECT LINKS PROTOCOL (Anti-Spam)
+    // Anti-Spam Link Checking
     const urlRegex = /(https?:\/\/[^\s]+)|(www\.[^\s]+)|([a-zA-Z0-9-]+\.(com|net|org|in|xyz|io|co|tk))/gi;
     if (cleanText && typeof cleanText === "string" && !data.isAudio && urlRegex.test(cleanText)) {
-      console.log(`🚫 LINK BLOCKED: [${senderName}] tried sending a URL.`);
-      
-      // Track Link Violation inside Admin logs
       if (activeUsers[socket.id]) {
         activeUsers[socket.id].violationCount += 1;
         activeUsers[socket.id].lastViolationType = "Link Posting";
-        io.emit("update_users_status", Object.values(activeUsers)); // Real-time notify admin panel
+        io.emit("update_users_status", Object.values(activeUsers));
       }
-
-      // Notify the sender system privately that links are restricted
       socket.emit("receive_message", {
         ...data,
         sender: "SYSTEM",
@@ -234,7 +225,7 @@ io.on("connection", (socket) => {
       return; 
     }
 
-    // 🤬 DETECT GALI/PROFANITY PROTOCOL
+    // Profanity Filter
     let containsSlang = false;
     if (cleanText && typeof cleanText === "string" && !data.isAudio && !cleanText.startsWith("data:audio")) {
       blacklistedSlangs.forEach((word) => {
@@ -247,11 +238,10 @@ io.on("connection", (socket) => {
       });
     }
 
-    // If toxic language detected, add points to his ban profile
     if (containsSlang && activeUsers[socket.id]) {
       activeUsers[socket.id].violationCount += 1;
       activeUsers[socket.id].lastViolationType = "Abusive Words";
-      io.emit("update_users_status", Object.values(activeUsers)); // Sync dashboard stats
+      io.emit("update_users_status", Object.values(activeUsers));
     }
 
     const finalData = {
@@ -262,44 +252,65 @@ io.on("connection", (socket) => {
       isAudio: data.isAudio || false
     };
 
-    if (!data.isWhisper) {
-      try {
-        const savedMsg = await Message.create({
-          room: String(targetRoom), 
-          sender: senderName, 
-          text: String(cleanText)
-        });
-        console.log("💾 MongoDB Save Confirmed! Generated ID:", savedMsg._id);
-      } catch (err) {
-        console.error("❌ Mongoose create tracking error:", err.message);
-      }
+    try {
+      await Message.create({
+        room: String(targetRoom), 
+        sender: senderName, 
+        text: String(cleanText)
+      });
+    } catch (err) {
+      console.error("❌ Mongoose create error:", err.message);
     }
 
-    if (data.isWhisper && data.whisperTo) {
-      console.log(`🔒 Whisper from [${senderName}] to [${data.whisperTo}]`);
+    io.to(targetRoom).emit("receive_message", finalData);
+  });
 
-      const targetUserSession = Object.values(activeUsers).find(
-        (u) => u.username === data.whisperTo
-      );
+  // 🤫 3. DEDICATED ROOM WHISPER ENGINE (Case-Insensitive Fix)
+  socket.on("send_whisper", (data) => {
+    const senderName = String(data.sender || "Guest");
+    const targetWhisperUser = String(data.whisperTo || "").trim().toLowerCase();
 
-      socket.emit("receive_message", finalData);
+    console.log(`🔒 Whisper Command Route from [${senderName}] to [${data.whisperTo}]`);
 
-      if (targetUserSession && targetUserSession.socketId) {
-        io.to(targetUserSession.socketId).emit("receive_message", finalData);
-      }
-    } else {
-      console.log(`💬 Broadcast message/media to room [${targetRoom}] from [${senderName}]`);
-      io.to(targetRoom).emit("receive_message", finalData);
+    // Case-insensitive user search loop
+    const targetUserSession = Object.values(activeUsers).find(
+      (u) => u.username && u.username.trim().toLowerCase() === targetWhisperUser
+    );
+
+    // Sender ko hamesha wapas emit karo
+    socket.emit("receive_whisper", data);
+
+    // Receiver online hai toh usko bhi bhej do safely
+    if (targetUserSession && targetUserSession.socketId) {
+      io.to(targetUserSession.socketId).emit("receive_whisper", data);
     }
   });
 
-  // 3. Mark As Read
+  // 💻 4. DEDICATED ISOLATED PRIVATE POPUP CHAT ENGINE
+  socket.on("send_pvt_popup", (data) => {
+    const senderName = String(data.sender || "Guest");
+    const targetPvtUser = String(data.pvtTarget || "").trim().toLowerCase();
+
+    console.log(`📦 Isolated Popup Stream from [${senderName}] to [${data.pvtTarget}]`);
+
+    const targetUserSession = Object.values(activeUsers).find(
+      (u) => u.username && u.username.trim().toLowerCase() === targetPvtUser
+    );
+
+    socket.emit("receive_pvt_popup", data);
+
+    if (targetUserSession && targetUserSession.socketId) {
+      io.to(targetUserSession.socketId).emit("receive_pvt_popup", data);
+    }
+  });
+
+  // 5. Mark As Read
   socket.on("mark_as_read", (data) => {
     const targetRoom = data.room || data.roomId;
     io.to(targetRoom).emit("messages_read");
   });
 
-  // 4. Typing Status
+  // 6. Typing Status
   socket.on("typing", (data) => {
     const targetRoom = data.room || data.roomId;
     socket.to(targetRoom).emit("user_typing", {
@@ -313,13 +324,11 @@ io.on("connection", (socket) => {
     socket.to(targetRoom).emit("user_stop_typing");
   });
 
-  // 5. Super Admin Kick (Old Room Specific Room Kick)
- // 🥾 🔥 6. SAVAGE ENGLISH SLANGS & GLOBAL BAN ENGINE
+  // 🥾 🔥 7. SAVAGE ENGLISH SLANGS & GLOBAL BAN ENGINE
   socket.on("admin_global_kick", (data) => {
     const { targetUsername, targetSocketId, adminName, room } = data;
     const targetRoom = room || "general"; 
 
-    // Savage & Cool English internet slangs for the room broadcast
     const roomEnglishSlangs = [
       `🚀 Admin just yeeted [${targetUsername}] out of the server!`,
       `🤫 GG WP! [${targetUsername}] got caught lacking and was permanently deleted.`,
@@ -329,19 +338,16 @@ io.on("connection", (socket) => {
       `🛑 Access denied! [${targetUsername}] was too toxic for this room.`
     ];
 
-    // Pick a random English slang from the array
     const randomSlangMessage = roomEnglishSlangs[Math.floor(Math.random() * roomEnglishSlangs.length)];
 
     console.log(`🚨 GLOBAL NUKE: Admin [${adminName}] is kicking [${targetUsername}].`);
 
     if (targetSocketId) {
-      // 1. Send personalized strict warning to that toxic user
       io.to(targetSocketId).emit("user_got_kicked", {
         targetUsername: targetUsername,
         message: "🚨 SERVER BAN: You have been disconnected by the Admin for violating chat room rules!"
       });
 
-      // 2. Broadcast the savage English slang to the whole room
       io.to(targetRoom).emit("receive_message", {
         id: "SYSTEM_BAN_" + Date.now(),
         room: targetRoom,
@@ -351,7 +357,6 @@ io.on("connection", (socket) => {
         time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       });
 
-      // 3. Sever the websocket link completely
       const badSocket = io.sockets.sockets.get(targetSocketId);
       if (badSocket) {
         badSocket.disconnect(true);
@@ -360,27 +365,7 @@ io.on("connection", (socket) => {
     }
   });
 
-  // 🥾 🔥 6. NEW GLOBAL BAN ENGINE (Sever Connection Instantly)
-  socket.on("admin_global_kick", (data) => {
-    const { targetUsername, targetSocketId, adminName } = data;
-    console.log(`🚨 GLOBAL NUKE: Admin [${adminName}] is kicking [${targetUsername}] from server.`);
-
-    if (targetSocketId) {
-      // Send termination signal via active client socket
-      io.to(targetSocketId).emit("user_got_kicked", {
-        targetUsername: targetUsername,
-        message: "🚨 SERVER BAN: Aapko Admin dwara rules todne ke kaaran chat server se DISCONNECT kar diya gaya hai!"
-      });
-
-      const badSocket = io.sockets.sockets.get(targetSocketId);
-      if (badSocket) {
-        badSocket.disconnect(true); // Kill websocket connection pipeline
-        console.log(`💥 Terminated connection safely for: ${targetSocketId}`);
-      }
-    }
-  });
-
-  // 7. Disconnect Setup
+  // 8. Disconnect Setup
   socket.on("disconnecting", () => {
     for (const room of socket.rooms) {
       if (room !== socket.id) {
