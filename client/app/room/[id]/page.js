@@ -122,14 +122,14 @@ export default function ChatRoom() {
       });
     };
 
-    // 🥾 🔴 NEW LISTENER: ADMIN BAN/KICK CODES STREAM RADAR
+    // 🥾 ADMIN KICK OUT LISTENER
     const handleAdminKickNotice = (data) => {
       const myUsername = currentUser?.username || JSON.parse(localStorage.getItem("user"))?.username || "Guest";
       if (data.targetUsername.toLowerCase() === myUsername.toLowerCase()) {
         alert(data.message || "🚨 ACCESS REVOKED: You have been kicked out by the Admin!");
         localStorage.removeItem("user");
         localStorage.removeItem("token");
-        window.location.href = "/"; // Direct push out to home login
+        window.location.href = "/"; 
       }
     };
 
@@ -287,7 +287,6 @@ export default function ChatRoom() {
             {/* Messages Feed Area */}
             <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
               {messages.map((msg, index) => {
-                // System message check for custom admin slang notices
                 const isSystem = msg.isSystemNotice;
                 const isMe = msg.sender === user?.username && !isSystem;
                 const msgKey = msg.id || `idx-${index}`;
@@ -397,7 +396,7 @@ export default function ChatRoom() {
               </div>
             </div>
 
-            {/* 💬 FORM INPUT MESSAGE: REMOVED DISABLED ATTRIBUTE ENTIRELY */}
+            {/* 💬 FORM INPUT MESSAGE: COMPLETELY UNLOCKED */}
             <form onSubmit={sendMessageForm} className="p-3 bg-zinc-950/40 border-t border-white/5 flex gap-2 relative z-50">
               <input 
                 type="text" 
@@ -408,7 +407,7 @@ export default function ChatRoom() {
               />
               <button 
                 type="submit" 
-                className="px-5 py-3 bg-gradient-to-r from-purple-600 to-orange-500 rounded-xl font-black text-xs text-white cursor-pointer"
+                className="px-5 py-3 bg-gradient-to-r from-purple-600 to-orange-500 rounded-xl font-black text-xs text-white cursor-pointer active:scale-95 transition-transform"
               >
                 Send 🚀
               </button>
