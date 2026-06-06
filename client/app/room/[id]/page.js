@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef } from "react";
 import { useParams } from "next/navigation";
 import io from "socket.io-client";
-import Navbar from "../../../components/Navbar"; // ✅ Path as per your directory
+import Navbar from "../../../components/Navbar"; // ✅ Valid Path
 
 const BACKEND_URL = "https://bakbak-backend-j1o6.onrender.com";
 let globalSocket = null;
@@ -24,10 +24,10 @@ export default function ChatRoom() {
   const [usersList, setUsersList] = useState([]); 
   const [currentTheme, setCurrentTheme] = useState("midnight");
   
-  // Dropdown states for Right Sidebar list
+  // Dropdown states for Sidebar active panel
   const [activeMenuUser, setActiveMenuUser] = useState(null);
   
-  // Private Pop-up Chat Window states (Only for Sidebar list click)
+  // Isolated Pvt Chat window settings
   const [pvtChatTarget, setPvtChatTarget] = useState(null);
   const [pvtMessages, setPvtMessages] = useState([]);
   const [pvtInput, setPvtInput] = useState("");
@@ -82,7 +82,10 @@ export default function ChatRoom() {
 
     globalSocket.on("chat_history", (history) => {
       if (history && history.length > 0) {
-        const myName = currentUser?.username?.trim().toLowerCase();
+        // Direct local storage extraction to bypass react rendering queues
+        const storageUser = localStorage.getItem("user");
+        if (!storageUser) return;
+        const myName = JSON.parse(storageUser).username?.trim().toLowerCase();
         
         // 1. Room Level Filter (Regular and Whisper)
         const filteredRoomLogs = history.filter((msg) => {
@@ -103,14 +106,12 @@ export default function ChatRoom() {
     });
 
     globalSocket.on("receive_message", (data) => {
-      if (!globalSocket) return;
-      
-      // Local check ke liye local storage ya direct hook state se username fetch
-      const savedUser = localStorage.getItem("user");
-      if (!savedUser) return;
-      const myName = JSON.parse(savedUser).username?.trim().toLowerCase();
+      // 🔥 BULLETPROOF FIX: State dependencies se chutkara, direct clean browser reference
+      const storageUser = localStorage.getItem("user");
+      if (!storageUser) return;
+      const myName = JSON.parse(storageUser).username?.trim().toLowerCase();
 
-      // 💻 CASE A: SIDEBAR LIST SE SEPARATE PRIVATE POPUP CHAT
+      // 💻 CASE A: SIDEBAR LIST SE SEPARATE PRIVATE POPUP CHAT WINDOW
       if (data.isPrivatePopup) {
         const senderName = data.sender?.trim().toLowerCase();
         const targetName = data.pvtTarget?.trim().toLowerCase();
@@ -123,18 +124,18 @@ export default function ChatRoom() {
           });
           
           if (targetName === myName && pvtChatTarget !== data.sender) {
-            setPvtChatTarget(data.sender); // Auto open window for receiver
+            setPvtChatTarget(data.sender); 
           }
         }
         return; 
       }
 
-      // 🤫 CASE B: MAIN ROOM CHAT WHISPER (Dono screens par display sync karega)
+      // 🤫 CASE B: MAIN ROOM CHAT WHISPER (Render fix for receiver)
       if (data.isWhisper) {
         const senderName = data.sender?.trim().toLowerCase();
         const targetName = data.whisperTo?.trim().toLowerCase();
 
-        // Agar tum na sender ho na target, toh message feed me drop kar do (hidden)
+        // Agar aap na sender hain aur na target user, toh message drop ho jayega (completely private)
         if (targetName !== myName && senderName !== myName) {
           return; 
         }
@@ -159,16 +160,18 @@ export default function ChatRoom() {
     };
   }, [roomId, pvtChatTarget]);
 
-  // Main Room Form Sender Module
+  // Main Room Transmit Core
   const transmitMessage = (textToSend) => {
-    if (!user) return;
-    const uniqueHashId = `msg-${user.username}-${Date.now()}`;
+    const storageUser = localStorage.getItem("user");
+    if (!storageUser) return;
+    const currentLoggedUser = JSON.parse(storageUser);
 
+    const uniqueHashId = `msg-${currentLoggedUser.username}-${Date.now()}`;
     let isWhisper = false;
     let whisperTo = null;
     let finalCleanText = textToSend;
 
-    // Command parser for Room Whisper: `/whisper [username] [message]`
+    // Command parser: `/whisper [username] [message]`
     if (textToSend.startsWith("/whisper ")) {
       const parts = textToSend.split(" ");
       if (parts.length >= 3) {
@@ -181,14 +184,13 @@ export default function ChatRoom() {
     let msgData = {
       id: uniqueHashId,
       room: roomId,
-      sender: user.username,
+      sender: currentLoggedUser.username,
       text: finalCleanText,
       isWhisper: isWhisper,
       whisperTo: whisperTo,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
-    // 🔴 FIX DUPLICATE: Yahan se local state set karna hata diya hai, ab sirf socket ke response se aayega
     if (globalSocket && globalSocket.connected) {
       globalSocket.emit("send_message", msgData);
     }
@@ -204,33 +206,33 @@ export default function ChatRoom() {
   // Popup Box Form Sender Module
   const sendPrivatePopupMessage = (e) => {
     e.preventDefault();
-    if (!pvtInput.trim() || !pvtChatTarget || !user) return;
+    const storageUser = localStorage.getItem("user");
+    if (!pvtInput.trim() || !pvtChatTarget || !storageUser) return;
+    
+    const currentLoggedUser = JSON.parse(storageUser);
 
     const pvtData = {
-      id: `pvt-${user.username}-${Date.now()}`,
+      id: `pvt-${currentLoggedUser.username}-${Date.now()}`,
       room: roomId,
-      sender: user.username,
+      sender: currentLoggedUser.username,
       pvtTarget: pvtChatTarget,
       text: pvtInput.trim(),
       isPrivatePopup: true,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
-    // 🔴 FIX DUPLICATE: Yahan se bhi local state push hata diya hai
     if (globalSocket && globalSocket.connected) {
       globalSocket.emit("send_message", pvtData);
     }
     setPvtInput("");
   };
 
-  // 🤫 MAIN CHAT ROOM: Message ke username par click karne par autofill whisper command
   const handleMessageNameClickWhisper = (clickedUser) => {
-    if (clickedUser === user?.username) return; 
+    if (user && clickedUser === user.username) return; 
     setInput(`/whisper ${clickedUser} `);
     mainChatInputRef.current?.focus();
   };
 
-  // 💻 RIGHT SIDEBAR LIST: Click karne par opens dynamic isolated popup window
   const handleSidebarOpenPvtWindow = (targetUser) => {
     setPvtChatTarget(targetUser);
     setActiveMenuUser(null);
@@ -239,6 +241,24 @@ export default function ChatRoom() {
   return (
     <>
       <Navbar />
+      
+      {/* Sleek Minimal Custom Scrollbar styles */}
+      <style jsx global>{`
+        .custom-scrollbar::-webkit-scrollbar {
+          width: 5px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+          background: rgba(255, 255, 255, 0.01);
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+          background: rgba(147, 51, 234, 0.4);
+          border-radius: 9999px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+          background: rgba(147, 51, 234, 0.7);
+        }
+      `}</style>
+
       <div className={`min-h-screen ${theme.bg} text-white pt-24 px-4 pb-4 flex flex-col max-w-7xl mx-auto transition-all relative overflow-hidden`}>
         
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 flex-1 h-[75vh]">
@@ -251,8 +271,6 @@ export default function ChatRoom() {
                 return (
                   <div key={msg.id || idx} className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}>
                     <div className="flex items-center gap-1.5 mb-0.5 px-1">
-                      
-                      {/* Click directly on name inside chat room to Autofill Whisper */}
                       <span 
                         onClick={() => handleMessageNameClickWhisper(msg.sender)}
                         className="text-[10px] text-zinc-500 font-bold hover:text-purple-400 cursor-pointer transition-colors border-b border-dotted border-zinc-700 hover:border-purple-400"
@@ -309,7 +327,7 @@ export default function ChatRoom() {
                   <div key={idx} className="relative">
                     <div 
                       onClick={() => !isUserSelf && setActiveMenuUser(isCurrentMenuOpen ? null : u.username)}
-                      className={`p-2.5 rounded-xl bg-white/[0.01] border border-white/5 flex items-center justify-between cursor-pointer hover:bg-white/[0.04] transition-all group`}
+                      className="p-2.5 rounded-xl bg-white/[0.01] border border-white/5 flex items-center justify-between cursor-pointer hover:bg-white/[0.04] transition-all group"
                     >
                       <span className="text-xs font-bold text-zinc-400 truncate">
                         {u.username} {isUserSelf && <span className="text-zinc-500 text-[10px] font-normal">(You)</span>}
@@ -317,7 +335,6 @@ export default function ChatRoom() {
                       {!isUserSelf && <span className="text-[12px] text-zinc-500 group-hover:text-zinc-300 transition-colors">⚙️</span>}
                     </div>
 
-                    {/* 🛠️ RESTORED OPTIONS: Chat Pvt, User Profile, Blocked */}
                     {isCurrentMenuOpen && (
                       <div ref={menuRef} className="absolute right-2 top-11 w-48 bg-[#0f0f14] border border-white/10 rounded-xl p-1.5 shadow-2xl z-50 space-y-1">
                         <button 
