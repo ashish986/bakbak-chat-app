@@ -77,48 +77,70 @@ export default function ChatRoom() {
 
     globalSocket.emit("join_room", { room: roomId, user: currentUser });
 
-    // Listeners for dedicated streams
-    globalSocket.on("receive_message", (data) => {
+    globalSocket.on("chat_history", (history) => {
+      if (history && history.length > 0) {
+        const storageUser = localStorage.getItem("user");
+        if (!storageUser) return;
+        const myName = JSON.parse(storageUser).username?.trim().toLowerCase();
+        
+        // Main Room Filter
+        const filteredRoomLogs = history.filter((msg) => {
+          if (msg.isPrivatePopup) return false; 
+          if (msg.isWhisper) {
+            const senderName = msg.sender?.trim().toLowerCase();
+            const targetName = msg.whisperTo?.trim().toLowerCase();
+            return (targetName === myName || senderName === myName);
+          }
+          return true;
+        });
+        setMessages(filteredRoomLogs);
+
+        // Separate Popup window logs
+        const popupLogs = history.filter((msg) => msg.isPrivatePopup);
+        setPvtMessages(popupLogs);
+      }
+    });
+
+    // 🟢 BASE RECEIVER (Dono events ko safely read karega)
+    const handleIncomingMessage = (data) => {
+      const storageUser = localStorage.getItem("user");
+      if (!storageUser) return;
+      const myName = JSON.parse(storageUser).username?.trim().toLowerCase();
+
+      const senderName = data.sender?.trim().toLowerCase();
+
+      // 1. Private Popup Modals
+      if (data.isPrivatePopup) {
+        const targetName = data.pvtTarget?.trim().toLowerCase();
+        if (targetName === myName || senderName === myName) {
+          setPvtMessages((prev) => {
+            if (prev.some((msg) => msg.id === data.id)) return prev;
+            return [...prev, data];
+          });
+          if (targetName === myName) {
+            setPvtChatTarget(data.sender); // Automatically open popup for receiver
+          }
+        }
+        return;
+      }
+
+      // 2. Main Chat Whispers
+      if (data.isWhisper) {
+        const targetName = data.whisperTo?.trim().toLowerCase();
+        if (targetName !== myName && senderName !== myName) {
+          return; // Ignore if not meant for you
+        }
+      }
+
       setMessages((prev) => {
         if (prev.some((msg) => msg.id === data.id)) return prev;
         return [...prev, data];
       });
-    });
+    };
 
-    globalSocket.on("receive_whisper", (data) => {
-      const storageUser = localStorage.getItem("user");
-      if (!storageUser) return;
-      const myName = JSON.parse(storageUser).username?.trim().toLowerCase();
-      
-      const senderName = data.sender?.trim().toLowerCase();
-      const targetName = data.whisperTo?.trim().toLowerCase();
-
-      if (targetName === myName || senderName === myName) {
-        setMessages((prev) => {
-          if (prev.some((msg) => msg.id === data.id)) return prev;
-          return [...prev, data];
-        });
-      }
-    });
-
-    globalSocket.on("receive_pvt_popup", (data) => {
-      const storageUser = localStorage.getItem("user");
-      if (!storageUser) return;
-      const myName = JSON.parse(storageUser).username?.trim().toLowerCase();
-
-      const senderName = data.sender?.trim().toLowerCase();
-      const targetName = data.pvtTarget?.trim().toLowerCase();
-
-      if (targetName === myName || senderName === myName) {
-        setPvtMessages((prev) => {
-          if (prev.some((msg) => msg.id === data.id)) return prev;
-          return [...prev, data];
-        });
-        if (targetName === myName && pvtChatTarget !== data.sender) {
-          setPvtChatTarget(data.sender);
-        }
-      }
-    });
+    globalSocket.on("receive_message", handleIncomingMessage);
+    globalSocket.on("receive_whisper", handleIncomingMessage);
+    globalSocket.on("receive_pvt_popup", handleIncomingMessage);
 
     globalSocket.on("update_users_status", (updatedUsers) => {
       setUsersList(updatedUsers);
@@ -131,7 +153,7 @@ export default function ChatRoom() {
         globalSocket.off("receive_pvt_popup");
       }
     };
-  }, [roomId, pvtChatTarget]);
+  }, [roomId]);
 
   const transmitMessage = (textToSend) => {
     const storageUser = localStorage.getItem("user");
@@ -139,24 +161,16 @@ export default function ChatRoom() {
     const currentLoggedUser = JSON.parse(storageUser);
     const uniqueHashId = `msg-${currentLoggedUser.username}-${Date.now()}`;
 
+    let isWhisper = false;
+    let whisperTo = null;
+    let finalCleanText = textToSend;
+
     if (textToSend.startsWith("/whisper ")) {
       const parts = textToSend.split(" ");
       if (parts.length >= 3) {
-        const whisperTo = parts[1].trim();
-        const finalCleanText = parts.slice(2).join(" ");
-
-        const whisperData = {
-          id: uniqueHashId,
-          room: roomId,
-          sender: currentLoggedUser.username,
-          text: finalCleanText,
-          isWhisper: true,
-          whisperTo: whisperTo,
-          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        };
-        
-        globalSocket?.emit("send_whisper", whisperData);
-        return;
+        isWhisper = true;
+        whisperTo = parts[1].trim();
+        finalCleanText = parts.slice(2).join(" ");
       }
     }
 
@@ -164,12 +178,17 @@ export default function ChatRoom() {
       id: uniqueHashId,
       room: roomId,
       sender: currentLoggedUser.username,
-      text: textToSend,
-      isWhisper: false,
+      text: finalCleanText,
+      isWhisper: isWhisper,
+      whisperTo: whisperTo,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
+    // Send to both channels for compatibility fallback
     globalSocket?.emit("send_message", msgData);
+    if (isWhisper) {
+      globalSocket?.emit("send_whisper", msgData);
+    }
   };
 
   const sendMessageForm = (e) => {
@@ -195,8 +214,20 @@ export default function ChatRoom() {
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
+    globalSocket?.emit("send_message", pvtData);
     globalSocket?.emit("send_pvt_popup", pvtData);
     setPvtInput("");
+  };
+
+  const handleMessageNameClickWhisper = (clickedUser) => {
+    if (user && clickedUser === user.username) return; 
+    setInput(`/whisper ${clickedUser} `);
+    mainChatInputRef.current?.focus();
+  };
+
+  const handleSidebarOpenPvtWindow = (targetUser) => {
+    setPvtChatTarget(targetUser);
+    setActiveMenuUser(null); // Close dropdown
   };
 
   return (
@@ -260,9 +291,9 @@ export default function ChatRoom() {
                     </div>
                     {isCurrentMenuOpen && (
                       <div ref={menuRef} className="absolute right-2 top-11 w-48 bg-[#0f0f14] border border-white/10 rounded-xl p-1.5 shadow-2xl z-50 space-y-1">
-                        <button onClick={() => handleSidebarOpenPvtWindow(u.username)} className="w-full text-left px-3 py-2 text-[11px] font-bold text-zinc-300 hover:bg-white/5 rounded-lg">💬 Chat Pvt (Whisper)</button>
-                        <button onClick={() => alert("Profile coming soon!")} className="w-full text-left px-3 py-2 text-[11px] font-bold text-zinc-400 hover:bg-white/5 rounded-lg">👤 User Profile</button>
-                        <button onClick={() => alert("Blocked")} className="w-full text-left px-3 py-2 text-[11px] font-bold text-red-400 hover:bg-red-500/10 rounded-lg border-t border-white/5">🚫 Blocked</button>
+                        <button type="button" onClick={() => handleSidebarOpenPvtWindow(u.username)} className="w-full text-left px-3 py-2 text-[11px] font-bold text-zinc-300 hover:bg-white/5 rounded-lg block">💬 Chat Pvt (Whisper)</button>
+                        <button type="button" onClick={() => alert("Profile coming soon!")} className="w-full text-left px-3 py-2 text-[11px] font-bold text-zinc-400 hover:bg-white/5 rounded-lg block">👤 User Profile</button>
+                        <button type="button" onClick={() => alert("Blocked")} className="w-full text-left px-3 py-2 text-[11px] font-bold text-red-400 hover:bg-red-500/10 rounded-lg block border-t border-white/5">🚫 Blocked</button>
                       </div>
                     )}
                   </div>
@@ -281,7 +312,7 @@ export default function ChatRoom() {
           </div>
           <div className="flex-1 overflow-y-auto p-3 space-y-2 bg-black/40 custom-scrollbar">
             {pvtMessages
-              .filter(m => (m.sender === pvtChatTarget && m.pvtTarget === user?.username) || (m.sender === user?.username && m.pvtTarget === pvtChatTarget))
+              .filter(m => (m.sender?.toLowerCase() === pvtChatTarget?.toLowerCase() && m.pvtTarget?.toLowerCase() === user?.username?.toLowerCase()) || (m.sender?.toLowerCase() === user?.username?.toLowerCase() && m.pvtTarget?.toLowerCase() === pvtChatTarget?.toLowerCase()))
               .map((pMsg, idx) => {
                 const isPvtMe = pMsg.sender === user?.username;
                 return (
@@ -295,8 +326,8 @@ export default function ChatRoom() {
             <div ref={pvtMessagesEndRef} />
           </div>
           <form onSubmit={sendPrivatePopupMessage} className="p-2 bg-zinc-900 flex gap-1.5">
-            <input type="text" value={pvtInput} onChange={(e) => setPvtInput(e.target.value)} placeholder="Type private message..." className="flex-1 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-[11px]" />
-            <button type="submit" className="px-3 bg-purple-600 rounded-lg text-[11px] font-bold">Send</button>
+            <input type="text" value={pvtInput} onChange={(e) => setPvtInput(e.target.value)} placeholder="Type private message..." className="flex-1 bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-[11px] text-white" />
+            <button type="submit" className="px-3 bg-purple-600 rounded-lg text-[11px] font-bold text-white">Send</button>
           </form>
         </div>
       )}
