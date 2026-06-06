@@ -36,7 +36,11 @@ export default function ChatRoom() {
   const [showStickers, setShowStickers] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   
-  // 🔔 Notification & Sound States
+  // 🚫 Dropdown Menu & Mute States
+  const [blockedUsers, setBlockedUsers] = useState([]);
+  const [activeMenuUser, setActiveMenuUser] = useState(null);
+
+  // 🔔 Alerts Trigger
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [unreadCount, setUnreadCount] = useState(0);
 
@@ -44,7 +48,9 @@ export default function ChatRoom() {
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   const messagesEndRef = useRef(null);
+  const mainChatInputRef = useRef(null); // Autofill focus tracker
   const audioNotificationRef = useRef(null);
+  const menuRef = useRef(null);
   const theme = THEMES[currentTheme] || THEMES.midnight;
 
   const scrollToBottom = () => {
@@ -54,6 +60,17 @@ export default function ChatRoom() {
   useEffect(() => {
     scrollToBottom();
   }, [messages]);
+
+  // Click outside sidebar popup listener to auto close dropdown
+  useEffect(() => {
+    function handleClickOutside(event) {
+      if (menuRef.current && !menuRef.current.contains(event.target)) {
+        setActiveMenuUser(null);
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
 
   useEffect(() => {
     if (typeof window !== "undefined" && "Notification" in window) {
@@ -65,17 +82,11 @@ export default function ChatRoom() {
 
   useEffect(() => {
     if (unreadCount > 0) {
-      document.title = `HexaAlert (${unreadCount}) | #${roomId}`;
+      document.title = `(${unreadCount}) New Mail | #${roomId}`;
     } else {
       document.title = `BakBak - #${roomId}`;
     }
   }, [unreadCount, roomId]);
-
-  useEffect(() => {
-    const handleFocus = () => setUnreadCount(0);
-    window.addEventListener("focus", handleFocus);
-    return () => window.removeEventListener("focus", handleFocus);
-  }, []);
 
   useEffect(() => {
     const savedUser = localStorage.getItem("user");
@@ -109,34 +120,46 @@ export default function ChatRoom() {
 
     globalSocket.emit("join_room", { room: roomId, user: currentUser });
 
+    // History log logic integration
     globalSocket.removeAllListeners("chat_history");
     globalSocket.on("chat_history", (history) => {
       if (history && history.length > 0) {
-        setMessages(history);
+        // 🔒 Room Feed Filter: Load only relevant logs for this specific client
+        const safeFilteredHistory = history.filter((msg) => {
+          if (!msg.isWhisper) return true;
+          const myName = currentUser?.username?.trim().toLowerCase();
+          const senderName = msg.sender?.trim().toLowerCase();
+          const targetName = msg.whisperTo?.trim().toLowerCase();
+          return (targetName === myName || senderName === myName);
+        });
+        setMessages(safeFilteredHistory);
       }
     });
 
     const handleIncomingMessage = (data) => {
+      if (blockedUsers.includes(data.sender?.toLowerCase())) return;
+
+      // 🔒 STRICT WHISPER FEED ROUTING
+      if (data.isWhisper) {
+        const myName = currentUser?.username?.trim().toLowerCase();
+        const senderName = data.sender?.trim().toLowerCase();
+        const targetName = data.whisperTo?.trim().toLowerCase();
+
+        // Agar message na maine bheja hai aur na mujhe mila hai, toh feed mein block karo (kisiko show nahi hoga)
+        if (targetName !== myName && senderName !== myName) {
+          return;
+        }
+      }
+
       setMessages((prev) => {
         const incomingId = data.id || `${data.sender}-${data.time}-${data.text}`;
         const exists = prev.some((msg) => (msg.id || `${msg.sender}-${msg.time}-${msg.text}`) === incomingId);
         if (exists) return prev;
 
-        // 🔒 Whisper Check: Agar whisper message hai aur mere liye nahi hai, toh discard karo
-        if (data.isWhisper) {
-          const myName = currentUser?.username?.toLowerCase();
-          const senderName = data.sender?.toLowerCase();
-          const targetName = data.whisperTo?.toLowerCase();
-          
-          if (targetName !== myName && senderName !== myName) {
-            return prev; // Mujhe nahi dikhna chahiye
-          }
-        }
-
-        // 🔔 Alerts Trigger
+        // Alerts handler
         if (data.sender !== currentUser?.username) {
           if (audioNotificationRef.current && soundEnabled) {
-            audioNotificationRef.current.play().catch(err => console.log("Sound error:", err));
+            audioNotificationRef.current.play().catch(err => console.log(err));
           }
 
           if (document.hidden) {
@@ -144,7 +167,7 @@ export default function ChatRoom() {
             if ("Notification" in window && Notification.permission === "granted") {
               const notifTitle = data.isWhisper ? `🤫 Whisper from ${data.sender}` : `Message from ${data.sender}`;
               new Notification(notifTitle, {
-                body: data.isSticker ? "🎭 Sent a sticker" : data.isImage ? "🖼️ Sent an image" : data.isAudio ? "🎙️ Voice note" : data.text,
+                body: data.isSticker ? "🎭 Sent a sticker" : data.text,
                 icon: "/favicon.ico"
               });
             }
@@ -181,7 +204,7 @@ export default function ChatRoom() {
         globalSocket.off("user_got_kicked", handleAdminKickNotice);
       }
     };
-  }, [roomId, soundEnabled]);
+  }, [roomId, soundEnabled, blockedUsers]);
 
   const changeTheme = (themeKey) => {
     if (!isRegistered) return;
@@ -189,7 +212,7 @@ export default function ChatRoom() {
     localStorage.setItem(`theme_${roomId}`, themeKey);
   };
 
-  // 📝 Message Dispatcher with Whisper Parsing Engine
+  // Transmission Core Module
   const transmitMessage = (textToSend, extraProps = {}) => {
     if (!user) return;
     const uniqueHashId = `msg-${user.username}-${Date.now()}-${Math.floor(Math.random() * 9999)}`;
@@ -198,13 +221,13 @@ export default function ChatRoom() {
     let whisperTo = null;
     let finalCleanText = textToSend;
 
-    // `/whisper targetUser actual message` logic
+    // Command parser: `/whisper targetMsg text...`
     if (textToSend.startsWith("/whisper ")) {
       const parts = textToSend.split(" ");
       if (parts.length >= 3) {
         isWhisper = true;
-        whisperTo = parts[1]; // target username
-        finalCleanText = parts.slice(2).join(" "); // filter out command & user
+        whisperTo = parts[1].trim();
+        finalCleanText = parts.slice(2).join(" ");
       }
     }
 
@@ -215,13 +238,11 @@ export default function ChatRoom() {
       text: finalCleanText,
       isWhisper: isWhisper,
       whisperTo: whisperTo,
-      isSticker: false,
-      isImage: false,
-      isAudio: false,
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       ...extraProps
     };
 
+    // Apne feed box layout par instantly append karein
     setMessages((prev) => [...prev, msgData]);
     if (globalSocket && globalSocket.connected) {
       globalSocket.emit("send_message", msgData);
@@ -244,10 +265,27 @@ export default function ChatRoom() {
     setInput((prev) => prev + emoji);
   };
 
-  // Quick Action: Click username on sidebar to autofill whisper command
-  const initiateWhisperPlaceholder = (clickedUsername) => {
-    if (clickedUsername === user?.username) return;
-    setInput(`/whisper ${clickedUsername} `);
+  // 💬 SIDEBAR ACTION: Autofill Whisper command into the Main Room Chat Input Box
+  const handleWhisperClickTrigger = (targetUser) => {
+    setInput(`/whisper ${targetUser} `);
+    setActiveMenuUser(null);
+    setTimeout(() => {
+      mainChatInputRef.current?.focus(); // Focus cursor automatically
+    }, 50);
+  };
+
+  const handleViewProfileAction = (targetUser) => {
+    alert(`👤 User Profile: ${targetUser}\nStatus: Active Member`);
+    setActiveMenuUser(null);
+  };
+
+  const handleBlockUserAction = (targetUser) => {
+    const lowerName = targetUser.toLowerCase();
+    if (!blockedUsers.includes(lowerName)) {
+      setBlockedUsers([...blockedUsers, lowerName]);
+      alert(`🚫 ${targetUser} has been muted on your screen successfully!`);
+    }
+    setActiveMenuUser(null);
   };
 
   const handleImageBrowse = (e) => {
@@ -338,11 +376,11 @@ export default function ChatRoom() {
           </div>
         </div>
 
-        {/* Workspace Panels */}
+        {/* Layout Panels Workspace */}
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 flex-1 h-[70vh] relative">
           <div className={`lg:col-span-3 ${theme.chatBg} border border-white/5 rounded-2xl flex flex-col justify-between overflow-hidden relative backdrop-blur-sm`}>
             
-            {/* Message Feed Canvas */}
+            {/* Main Unified Room Feed Canvas */}
             <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
               {messages.map((msg, index) => {
                 const isSystem = msg.isSystemNotice;
@@ -362,12 +400,12 @@ export default function ChatRoom() {
                 return (
                   <div key={msgKey} className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}>
                     
-                    {/* Dynamic Label for Whisper vs Standard messages */}
-                    <div className="flex items-center gap-1 mb-0.5 px-1">
+                    {/* User and Whisper Indicator Text Badges */}
+                    <div className="flex items-center gap-1.5 mb-0.5 px-1">
                       <span className="text-[10px] text-zinc-500 font-bold">{msg.sender}</span>
                       {msg.isWhisper && (
-                        <span className="text-[8px] bg-red-500/20 text-red-400 font-extrabold px-1.5 py-0.2 rounded border border-red-500/30 uppercase tracking-wider animate-pulse">
-                          🤫 Whisper to {msg.whisperTo}
+                        <span className="text-[8px] bg-amber-500/20 text-amber-400 font-extrabold px-1.5 py-0.5 rounded border border-amber-500/30 uppercase tracking-wider animate-pulse">
+                          🤫 Whisper ({msg.sender === user?.username ? `to ${msg.whisperTo}` : "Private"})
                         </span>
                       )}
                     </div>
@@ -386,7 +424,7 @@ export default function ChatRoom() {
                       </div>
                     ) : (
                       <div className={`p-3 rounded-2xl max-w-md break-words text-xs font-semibold shadow-md ${
-                        msg.isWhisper ? "bg-gradient-to-br from-zinc-900 to-red-950/40 border border-red-500/30 text-zinc-200" : isMe ? theme.myBubble : theme.otherBubble
+                        msg.isWhisper ? "bg-gradient-to-br from-zinc-900 to-amber-950/40 border border-amber-500/30 text-amber-200" : isMe ? theme.myBubble : theme.otherBubble
                       }`}>
                         {msg.text}
                         <span className="block text-[8px] opacity-50 mt-1 text-right">{msg.time}</span>
@@ -436,13 +474,14 @@ export default function ChatRoom() {
               </div>
             </div>
 
-            {/* Chat Interactive Input Form */}
+            {/* Main Input Form */}
             <form onSubmit={sendMessageForm} className="p-3 bg-zinc-950/40 border-t border-white/5 flex gap-2 relative z-50">
               <input 
+                ref={mainChatInputRef}
                 type="text" 
                 value={input} 
                 onChange={(e) => setInput(e.target.value)} 
-                placeholder={isRegistered ? "Type message... Tip: Use '/whisper user msg' for secret chat 🤫" : "Type message here as Guest... (Media functions locked 🔒)"} 
+                placeholder={isRegistered ? "Type message... Tip: Use sidebar menu to autofill whisper instantly 🤫" : "Type message here as Guest... (Media functions locked 🔒)"} 
                 className="flex-1 bg-white/[0.03] border border-white/5 rounded-xl px-4 py-3 text-xs font-semibold outline-none text-zinc-200" 
               />
               <button type="submit" className="px-5 py-3 bg-gradient-to-r from-purple-600 to-orange-500 rounded-xl font-black text-xs text-white cursor-pointer active:scale-95 transition-transform">Send 🚀</button>
@@ -450,23 +489,60 @@ export default function ChatRoom() {
           </div>
 
           {/* Directory Sidebar */}
-          <div className="lg:col-span-1 bg-white/[0.02] border border-white/5 rounded-2xl p-4 flex flex-col backdrop-blur-md">
+          <div className="lg:col-span-1 bg-white/[0.02] border border-white/5 rounded-2xl p-4 flex flex-col backdrop-blur-md relative">
             <div className="mb-3 pb-2 border-b border-white/5">
               <h2 className="text-xs font-black text-zinc-400 uppercase">👥 Active Users</h2>
-              <p className="text-[9px] text-zinc-600 font-semibold mt-0.5">Tip: Click user to secret-whisper</p>
+              <p className="text-[9px] text-zinc-600 font-semibold mt-0.5">Click username for special actions</p>
             </div>
-            <div className="flex-1 overflow-y-auto space-y-2 custom-scrollbar">
-              {usersList.map((u, idx) => (
-                <div 
-                  key={u._id || u.username || idx} 
-                  onClick={() => initiateWhisperPlaceholder(u.username)}
-                  className="p-2.5 rounded-xl bg-white/[0.01] border border-white/5 flex items-center gap-2 cursor-pointer hover:bg-white/[0.04] transition-all group"
-                  title={`Click to whisper ${u.username}`}
-                >
-                  <span className="text-[12px] text-green-500 group-hover:animate-ping">●</span> 
-                  <span className="text-xs font-bold text-zinc-400 truncate group-hover:text-purple-400 transition-colors">{u.username}</span>
-                </div>
-              ))}
+            <div className="flex-1 overflow-y-auto space-y-2 custom-scrollbar relative">
+              {usersList.map((u, idx) => {
+                const isCurrentMenuOpen = activeMenuUser === u.username;
+                const isUserSelf = u.username === user?.username;
+
+                return (
+                  <div key={u._id || u.username || idx} className="relative">
+                    <div 
+                      onClick={() => !isUserSelf && setActiveMenuUser(isCurrentMenuOpen ? null : u.username)}
+                      className={`p-2.5 rounded-xl bg-white/[0.01] border border-white/5 flex items-center justify-between cursor-pointer hover:bg-white/[0.04] transition-all group ${isUserSelf ? "opacity-60 pointer-events-none" : ""}`}
+                    >
+                      <div className="flex items-center gap-2 truncate">
+                        <span className="text-[12px] text-green-500 group-hover:animate-ping">●</span> 
+                        <span className="text-xs font-bold text-zinc-400 truncate group-hover:text-purple-400 transition-colors">
+                          {u.username} {isUserSelf && "(You)"}
+                        </span>
+                      </div>
+                      {!isUserSelf && <span className="text-[10px] text-zinc-600 group-hover:text-zinc-400">⚙️</span>}
+                    </div>
+
+                    {/* 🛠️ Floating 3-Options Popup Menu */}
+                    {isCurrentMenuOpen && (
+                      <div 
+                        ref={menuRef} 
+                        className="absolute right-2 top-11 w-44 bg-zinc-950 border border-white/10 rounded-xl p-1.5 shadow-2xl z-50 space-y-1"
+                      >
+                        <button 
+                          onClick={() => handleWhisperClickTrigger(u.username)}
+                          className="w-full text-left px-3 py-2 text-[11px] font-bold text-zinc-300 hover:bg-purple-600 hover:text-white rounded-lg flex items-center gap-2 transition"
+                        >
+                          💬 Chat Pvt (Whisper)
+                        </button>
+                        <button 
+                          onClick={() => handleViewProfileAction(u.username)}
+                          className="w-full text-left px-3 py-2 text-[11px] font-bold text-zinc-300 hover:bg-purple-600 hover:text-white rounded-lg flex items-center gap-2 transition"
+                        >
+                          👤 User Profile
+                        </button>
+                        <button 
+                          onClick={() => handleBlockUserAction(u.username)}
+                          className="w-full text-left px-3 py-2 text-[11px] font-bold text-red-400 hover:bg-red-600 hover:text-white rounded-lg flex items-center gap-2 transition border-t border-white/5 pt-1.5"
+                        >
+                          🚫 Blocked
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
