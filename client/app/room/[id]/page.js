@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef } from "react";
 import { useParams } from "next/navigation";
 import io from "socket.io-client";
-import Navbar from "../../components/Navbar"; 
+import Navbar from "../../../components/Navbar"; // ✅ PATH FIXED PERMANENTLY AS PER YOUR DIRECTORY
 
 const BACKEND_URL = "https://bakbak-backend-j1o6.onrender.com";
 let globalSocket = null;
