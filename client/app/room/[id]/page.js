@@ -3,40 +3,16 @@
 import { useEffect, useState, useRef } from "react";
 import { useParams } from "next/navigation";
 import io from "socket.io-client";
-import Navbar from "../../../components/Navbar"; // 100% Sahi Deep Relative Path
+import Navbar from "../../../components/Navbar";
 
 const BACKEND_URL = "https://bakbak-backend-j1o6.onrender.com";
 let globalSocket = null;
 
 const THEMES = {
-  midnight: {
-    bg: "bg-[#0b0b0f]",
-    chatBg: "bg-white/[0.01]",
-    myBubble: "bg-gradient-to-r from-purple-600 to-indigo-600 text-white",
-    otherBubble: "bg-zinc-800 text-zinc-200",
-    name: "Midnight Violet"
-  },
-  cyberpunk: {
-    bg: "bg-[#0f051d]",
-    chatBg: "bg-fuchsia-950/10",
-    myBubble: "bg-gradient-to-r from-pink-600 to-fuchsia-600 text-white border border-pink-400/30",
-    otherBubble: "bg-zinc-900 text-cyan-400 border border-cyan-500/20",
-    name: "Cyberpunk Neon"
-  },
-  forest: {
-    bg: "bg-[#05140b]",
-    chatBg: "bg-emerald-950/10",
-    myBubble: "bg-gradient-to-r from-emerald-600 to-teal-600 text-white",
-    otherBubble: "bg-zinc-900 text-emerald-300 border border-emerald-500/10",
-    name: "Deep Forest"
-  },
-  crimson: {
-    bg: "bg-[#140505]",
-    chatBg: "bg-rose-950/10",
-    myBubble: "bg-gradient-to-r from-rose-600 to-orange-600 text-white",
-    otherBubble: "bg-zinc-900 text-rose-300 border border-rose-500/10",
-    name: "Crimson Rage"
-  }
+  midnight: { bg: "bg-[#0b0b0f]", chatBg: "bg-white/[0.01]", myBubble: "bg-gradient-to-r from-purple-600 to-indigo-600 text-white", otherBubble: "bg-zinc-800 text-zinc-200", name: "Midnight Violet" },
+  cyberpunk: { bg: "bg-[#0f051d]", chatBg: "bg-fuchsia-950/10", myBubble: "bg-gradient-to-r from-pink-600 to-fuchsia-600 text-white border border-pink-400/30", otherBubble: "bg-zinc-900 text-cyan-400 border border-cyan-500/20", name: "Cyberpunk Neon" },
+  forest: { bg: "bg-[#05140b]", chatBg: "bg-emerald-950/10", myBubble: "bg-gradient-to-r from-emerald-600 to-teal-600 text-white", otherBubble: "bg-zinc-900 text-emerald-300 border border-emerald-500/10", name: "Deep Forest" },
+  crimson: { bg: "bg-[#140505]", chatBg: "bg-rose-950/10", myBubble: "bg-gradient-to-r from-rose-600 to-orange-600 text-white", otherBubble: "bg-zinc-900 text-rose-300 border border-rose-500/10", name: "Crimson Rage" }
 };
 
 const QUICK_EMOJIS = ["😂", "🔥", "❤️", "👍", "😮", "👑", "💀", "💯"];
@@ -59,11 +35,16 @@ export default function ChatRoom() {
   const [currentTheme, setCurrentTheme] = useState("midnight");
   const [showStickers, setShowStickers] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
+  
+  // 🔔 Notification & Sound States
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [unreadCount, setUnreadCount] = useState(0);
 
   const fileInputRef = useRef(null); 
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   const messagesEndRef = useRef(null);
+  const audioNotificationRef = useRef(null); // Sound Ref
   const theme = THEMES[currentTheme] || THEMES.midnight;
 
   const scrollToBottom = () => {
@@ -73,6 +54,31 @@ export default function ChatRoom() {
   useEffect(() => {
     scrollToBottom();
   }, [messages]);
+
+  // Request Notification Permission on Mount
+  useEffect(() => {
+    if (typeof window !== "undefined" && "Notification" in window) {
+      if (Notification.permission !== "granted" && Notification.permission !== "denied") {
+        Notification.requestPermission();
+      }
+    }
+  }, []);
+
+  // Handle Tab Title Alerts when user is away
+  useEffect(() => {
+    if (unreadCount > 0) {
+      document.title = `(${unreadCount}) New Message | #${roomId}`;
+    } else {
+      document.title = `BakBak - #${roomId}`;
+    }
+  }, [unreadCount, roomId]);
+
+  // Reset unread count when user focuses the tab
+  useEffect(() => {
+    const handleFocus = () => setUnreadCount(0);
+    window.addEventListener("focus", handleFocus);
+    return () => window.removeEventListener("focus", handleFocus);
+  }, []);
 
   useEffect(() => {
     const savedUser = localStorage.getItem("user");
@@ -118,6 +124,26 @@ export default function ChatRoom() {
         const incomingId = data.id || `${data.sender}-${data.time}-${data.text}`;
         const exists = prev.some((msg) => (msg.id || `${msg.sender}-${msg.time}-${msg.text}`) === incomingId);
         if (exists) return prev;
+
+        // 🔔 ALERT TRIGGER LOGIC
+        if (data.sender !== currentUser?.username) {
+          // 1. Play Sound Effect
+          if (audioNotificationRef.current && soundEnabled) {
+            audioNotificationRef.current.play().catch(err => console.log("Sound play blocked:", err));
+          }
+
+          // 2. Tab unread tracking & Push Notification if tab hidden
+          if (document.hidden) {
+            setUnreadCount((c) => c + 1);
+            
+            if ("Notification" in window && Notification.permission === "granted") {
+              new Notification(`New message from ${data.sender}`, {
+                body: data.isSticker ? "🎭 Sent a sticker" : data.isImage ? "🖼️ Sent an image" : data.isAudio ? "🎙️ Voice note" : data.text,
+                icon: "/favicon.ico" // change to your logo if needed
+              });
+            }
+          }
+        }
         return [...prev, data];
       });
     };
@@ -149,7 +175,7 @@ export default function ChatRoom() {
         globalSocket.off("user_got_kicked", handleAdminKickNotice);
       }
     };
-  }, [roomId]);
+  }, [roomId, soundEnabled]);
 
   const changeTheme = (themeKey) => {
     if (!isRegistered) return;
@@ -200,12 +226,10 @@ export default function ChatRoom() {
   const handleImageBrowse = (e) => {
     const file = e.target.files[0];
     if (!file) return;
-
     if (!file.type.startsWith("image/")) {
       alert("❌ Please select an image file only!");
       return;
     }
-
     const reader = new FileReader();
     reader.readAsDataURL(file);
     reader.onloadend = () => {
@@ -219,11 +243,9 @@ export default function ChatRoom() {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       mediaRecorderRef.current = new MediaRecorder(stream);
       audioChunksRef.current = [];
-
       mediaRecorderRef.current.ondataavailable = (event) => {
         if (event.data.size > 0) audioChunksRef.current.push(event.data);
       };
-
       mediaRecorderRef.current.onstop = () => {
         const audioBlob = new Blob(audioChunksRef.current, { type: "audio/webm" });
         const reader = new FileReader();
@@ -233,7 +255,6 @@ export default function ChatRoom() {
         };
         stream.getTracks().forEach(track => track.stop());
       };
-
       mediaRecorderRef.current.start();
       setIsRecording(true);
     } catch (err) {
@@ -251,8 +272,12 @@ export default function ChatRoom() {
   return (
     <>
       <Navbar />
+      {/* Invisible Notification Sound Player */}
+      <audio ref={audioNotificationRef} src="https://assets.mixkit.co/active_storage/sfx/2357/2357-84.wav" preload="auto" />
+
       <div className={`min-h-screen ${theme.bg} text-white pt-24 px-4 pb-4 flex flex-col max-w-7xl mx-auto transition-all duration-500 overflow-hidden`}>
         
+        {/* Room Header */}
         <div className="mb-4 p-4 rounded-xl bg-white/[0.02] border border-white/5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 backdrop-blur-md">
           <div>
             <h1 className="text-xl font-black text-purple-400 uppercase">#{roomId} Room</h1>
@@ -261,24 +286,38 @@ export default function ChatRoom() {
             </p>
           </div>
           
-          <div className={`flex items-center gap-1.5 bg-black/40 p-1 rounded-xl border border-white/5 ${!isRegistered && "opacity-30 pointer-events-none"}`}>
-            {Object.keys(THEMES).map((key) => (
-              <button
-                key={key}
-                onClick={() => changeTheme(key)}
-                className={`text-[10px] font-bold px-2.5 py-1.5 rounded-lg transition-all uppercase ${
-                  currentTheme === key ? "bg-purple-600 text-white" : "text-zinc-400 hover:text-white"
-                }`}
-              >
-                {key}
-              </button>
-            ))}
+          <div className="flex items-center gap-3">
+            {/* 🔊 SOUND TOGGLE CONTROLLER */}
+            <button 
+              onClick={() => setSoundEnabled(!soundEnabled)}
+              className={`px-3 py-1.5 text-[11px] font-bold rounded-xl border transition-all ${
+                soundEnabled ? "bg-green-600/20 border-green-500 text-green-400" : "bg-zinc-800 border-zinc-700 text-zinc-500"
+              }`}
+            >
+              {soundEnabled ? "🔊 Sound: On" : "🔇 Sound: Muted"}
+            </button>
+
+            <div className={`flex items-center gap-1.5 bg-black/40 p-1 rounded-xl border border-white/5 ${!isRegistered && "opacity-30 pointer-events-none"}`}>
+              {Object.keys(THEMES).map((key) => (
+                <button
+                  key={key}
+                  onClick={() => changeTheme(key)}
+                  className={`text-[10px] font-bold px-2.5 py-1.5 rounded-lg transition-all uppercase ${
+                    currentTheme === key ? "bg-purple-600 text-white" : "text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  {key}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
+        {/* Chat Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 flex-1 h-[70vh] relative">
           <div className={`lg:col-span-3 ${theme.chatBg} border border-white/5 rounded-2xl flex flex-col justify-between overflow-hidden relative backdrop-blur-sm`}>
             
+            {/* Feed */}
             <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
               {messages.map((msg, index) => {
                 const isSystem = msg.isSystemNotice;
@@ -298,7 +337,6 @@ export default function ChatRoom() {
                 return (
                   <div key={msgKey} className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}>
                     <span className="text-[10px] text-zinc-500 font-bold mb-0.5 px-1">{msg.sender}</span>
-
                     {msg.isSticker ? (
                       <div className="p-2 text-2xl font-black select-none animate-pulse">{msg.text}</div>
                     ) : msg.isImage || (msg.text && msg.text.startsWith("data:image")) || (msg.text && msg.text.startsWith("http") && msg.text.match(/\.(jpeg|jpg|gif|png|webp)/i)) ? (
@@ -323,6 +361,7 @@ export default function ChatRoom() {
               <div ref={messagesEndRef} />
             </div>
 
+            {/* Sticker Drawer */}
             <div className={`absolute bottom-[115px] left-0 right-0 h-28 bg-zinc-950/95 border-y border-white/10 backdrop-blur-md p-3 flex flex-col justify-center gap-2 transform transition-transform duration-300 ease-in-out z-40 ${
               showStickers ? "translate-y-0 opacity-100" : "translate-y-full opacity-0 pointer-events-none"
             }`}>
@@ -339,6 +378,7 @@ export default function ChatRoom() {
 
             <input type="file" ref={fileInputRef} onChange={handleImageBrowse} accept="image/*" className="hidden" />
 
+            {/* Toolbar */}
             <div className="px-3 py-1.5 bg-black/20 border-t border-white/5 flex items-center justify-between gap-2">
               <div className="flex gap-1 overflow-x-auto custom-scrollbar items-center">
                 {isRegistered && (
@@ -359,7 +399,7 @@ export default function ChatRoom() {
               </div>
             </div>
 
-            {/* UNLOCKED INPUT FORM */}
+            {/* Input Form */}
             <form onSubmit={sendMessageForm} className="p-3 bg-zinc-950/40 border-t border-white/5 flex gap-2 relative z-50">
               <input 
                 type="text" 
@@ -368,15 +408,11 @@ export default function ChatRoom() {
                 placeholder={isRegistered ? "Type message here..." : "Type message here as Guest... (Media functions locked 🔒)"} 
                 className="flex-1 bg-white/[0.03] border border-white/5 rounded-xl px-4 py-3 text-xs font-semibold outline-none text-zinc-200" 
               />
-              <button 
-                type="submit" 
-                className="px-5 py-3 bg-gradient-to-r from-purple-600 to-orange-500 rounded-xl font-black text-xs text-white cursor-pointer active:scale-95 transition-transform"
-              >
-                Send 🚀
-              </button>
+              <button type="submit" className="px-5 py-3 bg-gradient-to-r from-purple-600 to-orange-500 rounded-xl font-black text-xs text-white cursor-pointer active:scale-95 transition-transform">Send 🚀</button>
             </form>
           </div>
 
+          {/* Directory Sidebar */}
           <div className="lg:col-span-1 bg-white/[0.02] border border-white/5 rounded-2xl p-4 flex flex-col backdrop-blur-md">
             <div className="mb-3 pb-2 border-b border-white/5"><h2 className="text-xs font-black text-zinc-400 uppercase">👥 Active Room</h2></div>
             <div className="flex-1 overflow-y-auto space-y-2 custom-scrollbar">
