@@ -69,6 +69,11 @@ app.use("/api/auth", authRoutes);
 app.use("/api/rooms", roomRoutes);
 app.use("/api/messages", messageRoutes);
 
+app.get('/ads.txt', (req, res) => {
+  res.type('text/plain');
+  res.send("google.com, pub-1249623486151192, DIRECT, f08c47fec0942fa0");
+});
+
 // Health Check
 app.get("/", (req, res) => {
   res.json({ app: "BakBak API", status: "Running" });
