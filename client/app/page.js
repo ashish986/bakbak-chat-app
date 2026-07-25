@@ -32,7 +32,7 @@ export default function Home() {
     }
   ];
 
-  return (
+ return (
     <main className="min-h-screen bg-[#0b0b0f] text-white overflow-hidden font-sans">
       <Navbar />
 
