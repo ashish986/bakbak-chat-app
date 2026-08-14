@@ -1,6 +1,6 @@
 # Terms and Conditions
 
-**Last Updated: August 2026**
+
 
 Welcome to BakBak Chat. These Terms and Conditions govern your access to and use of the BakBak Chat website and related services.
 
