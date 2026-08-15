@@ -3,9 +3,14 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import api from "../../lib/api";
-import { auth } from "../../lib/firebase";
-import { signInWithPopup } from "firebase/auth";
+import {
+  signInWithPopup
+} from "firebase/auth";
 
+import {
+  auth,
+  googleProvider
+} from "../../lib/firebase";
 export default function Login() {
   const router = useRouter();
 
