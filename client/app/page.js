@@ -239,7 +239,7 @@ export default function Home() {
 
     <span>•</span>
 
-    <Link href="/privacy-policy" className="hover:text-purple-400 underline">
+    <Link href="/privacy" className="hover:text-purple-400 underline">
       Privacy Policy
     </Link>
 
