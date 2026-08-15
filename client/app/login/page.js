@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import api from "../../lib/api";
+import { auth } from "../../lib/firebase";
 
 export default function Login() {
   const router = useRouter();
@@ -88,7 +89,43 @@ export default function Login() {
     localStorage.setItem("user", JSON.stringify(guestUser));
     window.location.href = "/room";
   };
+const googleLogin = async () => {
+  try {
 
+    const result =
+      await signInWithPopup(
+        auth,
+        googleProvider
+      );
+
+    const user = result.user;
+
+    const res = await api.post(
+      "/auth/google",
+      {
+        email: user.email,
+        username: user.displayName,
+        photo: user.photoURL
+      }
+    );
+
+    localStorage.setItem(
+      "token",
+      res.data.token
+    );
+
+    localStorage.setItem(
+      "user",
+      JSON.stringify(res.data.user)
+    );
+
+    router.push("/room");
+
+  } catch (err) {
+    console.error(err);
+    alert("Google Login Failed");
+  }
+};
   return (
     <div className="min-h-screen flex items-center justify-center bg-[#0b0b0f] px-5 relative">
       
@@ -128,6 +165,12 @@ export default function Login() {
         >
           {loading ? "Please wait..." : "Login"}
         </button>
+		<button
+  onClick={googleLogin}
+  className="w-full mt-3 py-4 rounded-xl bg-white text-black font-bold hover:bg-gray-200 transition"
+>
+  🔵 Continue with Google
+</button>
 
         <button
           type="button"
